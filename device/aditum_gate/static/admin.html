@@ -96,6 +96,7 @@
     display:flex; align-items:center; gap:10px;
     transition:color .15s, background .15s;
   }
+  .secnav a[hidden]{ display:none; }
   .secnav a svg{ width:17px; height:17px; flex:none; opacity:.85; }
   .secnav a.active svg{ opacity:1; }
   .secnav a:hover{ color:var(--pri); background:#f4f9ff; }
@@ -484,6 +485,7 @@
       <a href="#sec-tipo" data-sec="sec-tipo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v2"/><path d="M15 2v2"/><path d="M9 20v2"/><path d="M15 20v2"/><path d="M2 9h2"/><path d="M2 15h2"/><path d="M20 9h2"/><path d="M20 15h2"/></svg>Equipo</a>
       <a href="#sec-hikvision" data-sec="sec-hikvision"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>Hikvision</a>
       <a href="#sec-anpr" data-sec="sec-anpr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="8" width="20" height="9" rx="2"/><path d="M6 12h1.5"/><path d="M10 12h1.5"/><path d="M14 12h1.5"/><path d="M18 12h.01"/></svg>ANPR</a>
+      <a href="/admin/afinador/" id="navAnprTuner" hidden title="Afinador de imagen de las cámaras ANPR"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10"/><path d="M18 6h2"/><circle cx="16" cy="6" r="2"/><path d="M4 12h2"/><path d="M10 12h10"/><circle cx="8" cy="12" r="2"/><path d="M4 18h10"/><path d="M18 18h2"/><circle cx="16" cy="18" r="2"/></svg>Afinador ANPR</a>
       <a href="#sec-red" data-sec="sec-red"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>Red</a>
       <a href="#sec-respaldo" data-sec="sec-respaldo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>Respaldo</a>
       <a href="#sec-seguridad" data-sec="sec-seguridad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>Seguridad</a>
@@ -645,6 +647,13 @@
               se administran en Aditum (<i>Acceso y ANPR</i>) y llegan en cada envío de placas.</div>
           </div>
         </div>
+
+        <!-- 1b. Afinador de imagen (repo hermano anpr-tuner, panel en /admin/afinador/) -->
+        <div class="hsub" style="margin-top:22px">Afinador de imagen</div>
+        <button class="sec sm" id="btnOpenAnprTuner" type="button">Abrir afinador</button>
+        <div class="hint">Ajusta solo la imagen de las cámaras (exposición, infrarrojo, escena) según cómo
+          se leen las placas. Ahí se cargan la IP, el usuario y la contraseña de cada cámara y se enciende
+          el modo continuo. Usa la misma sesión de este editor. No toca la lista de placas ni el portón.</div>
 
         <!-- 2. Politicas: que se guarda en este equipo y por cuanto tiempo -->
         <div class="cond" style="margin-top:22px">
@@ -2109,6 +2118,9 @@
     $('npCond').hidden = !$('f_npEnabled').checked;
     $('wdCond').hidden = !$('f_wdEnabled').checked;
     $('anprCond').hidden = !$('f_anprEnabled').checked;
+    // Afinador ANPR (panel aparte en /admin/afinador/): en el menu solo con ANPR
+    // habilitado en la config guardada (sin eso la ruta responde 404).
+    $('navAnprTuner').hidden = !(state && state.anpr && state.anpr.enabled === true);
     // Bitacora de placas: su bloque y su sub-pagina solo existen con la captura encendida
     $('capturesBlock').hidden = !$('f_anprCapture').checked;
     if (currentSec === 'sec-placas' && !($('f_anprEnabled').checked && $('f_anprCapture').checked)) currentSec = 'sec-anpr';
@@ -2556,10 +2568,11 @@
     // Servicios
     parts.push('<div class="dsec">Servicios</div>');
     const svcIcons = { 'aditum-device': 'cpu', 'aditum-web': 'monitor',
-                       'web-server-3000': 'server' };
+                       'web-server-3000': 'server', 'anpr-tuner': 'scan' };
     const svc = (h.services || []).map((s) => {
       const k = s.online ? 'ok' : 'bad';
       const sub = [s.name];
+      if (s.port) sub.push('panel en el puerto ' + s.port);
       if (typeof s.restarts === 'number') sub.push('↺ ' + s.restarts);
       const u = fmtUptime(s.uptimeSec);
       if (u) sub.push(u);
@@ -2567,6 +2580,12 @@
       return svcTile(svcIcons[s.name] || 'server', k, s.label || s.name,
                      sub.join(' · '), s.online ? 'EN LÍNEA' : 'CAÍDO');
     });
+    const tuner = (h.services || []).find((s) => s.name === 'anpr-tuner');
+    if (tuner && tuner.online) {
+      svc.push('<a class="tile svc" href="/admin/afinador/" target="_blank" rel="noopener">' + ico('scan', '') +
+        '<div class="svc-main"><div class="svc-head"><div class="t-name">Abrir panel del afinador ANPR</div></div>' +
+        '<div class="t-sub">Exposición, infrarrojo y escena de las cámaras; credenciales de cada cámara</div></div></a>');
+    }
     if (h.kioskExpected) svc.push(svcTile('monitor', '', 'Kiosk de pantalla', 'activado por configuración', ''));
     parts.push('<div class="dgrid status">' + svc.join('') + '</div>');
     if (h.pm2Available === false) {
@@ -2814,6 +2833,9 @@
   $('btnAnprAdd').addEventListener('click', () => runAnprTest('ADD'));
   $('btnAnprDel').addEventListener('click', () => runAnprTest('DELETE'));
   $('f_apiBase').addEventListener('input', refreshAnprUrls);
+  $('btnOpenAnprTuner').addEventListener('click', () => {
+    window.open('/admin/afinador/', '_blank', 'noopener');
+  });
   $('btnCopyAnprUrl').addEventListener('click', async () => {
     const url = $('anprCamUrl').value;
     if (!url) return;

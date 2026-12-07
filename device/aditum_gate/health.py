@@ -25,12 +25,18 @@ GIT_TIMEOUT = 5
 
 WEB_SERVER_URL = "http://localhost:3000/api/config"
 PM2_PROCESS_NAMES = ("aditum-device", "aditum-web")
+# Afinador de imagen ANPR (repo hermano anpr-tuner, proceso PM2 propio). No
+# va en PM2_PROCESS_NAMES a proposito: "reiniciar servicios" no debe
+# reiniciarlo (al detenerse devuelve las camaras a su respaldo).
+ANPR_TUNER_NAME = "anpr-tuner"
+ANPR_TUNER_PORT = int(os.environ.get("ANPR_TUNER_PORT", "8090"))
 
 # Nombre legible de cada servicio (lo que muestra la vista de Salud)
 SERVICE_LABELS = {
     "aditum-device": "Controlador",
     "aditum-web": "Pantalla / WebSocket",
     "web-server-3000": "Server web :3000",
+    ANPR_TUNER_NAME: "Afinador ANPR",
 }
 
 
@@ -245,7 +251,29 @@ def services_status(settings):
             if svc["name"] == "aditum-web" and "online" not in svc:
                 svc["online"] = web["online"]
 
+    if getattr(settings, "anpr_enabled", False):
+        services.append(_anpr_tuner_status(pm2))
+
     return {"services": services, "pm2Available": pm2 is not None}
+
+
+def _anpr_tuner_status(pm2):
+    """Afinador ANPR: en linea si su panel responde. "port" es donde se abre
+    ese panel (lo muestra la vista de Salud). 401 = responde y pide login."""
+    info = {"name": ANPR_TUNER_NAME, "label": SERVICE_LABELS[ANPR_TUNER_NAME],
+            "port": ANPR_TUNER_PORT}
+    if pm2 is not None and pm2.get(ANPR_TUNER_NAME):
+        info.update(pm2[ANPR_TUNER_NAME])
+    try:
+        resp = request("GET", "http://127.0.0.1:%d/" % ANPR_TUNER_PORT,
+                       timeout=(2, 5))
+        info["online"] = resp.status_code in (200, 401)
+        info["httpStatus"] = resp.status_code
+    except Exception as e:
+        info["online"] = False
+        info["error"] = "el panel no responde en el puerto %d" % ANPR_TUNER_PORT
+        log.debug("Afinador ANPR sin responder: %s", e)
+    return info
 
 
 def _is_private_ipv4(ip):
