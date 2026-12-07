@@ -31,7 +31,7 @@ class AnprTunerServiceTest(unittest.TestCase):
         self.assertTrue(tuner["online"])
         self.assertEqual(tuner["port"], health.ANPR_TUNER_PORT)
         self.assertEqual(tuner["restarts"], 0)
-        self.assertIn(":%d/" % health.ANPR_TUNER_PORT, req.call_args[0][1])
+        self.assertEqual(req.call_args[0][1], "http://127.0.0.1:%d/" % health.ANPR_TUNER_PORT)
 
     def test_panel_con_login_cuenta_como_en_linea(self):
         services, _ = self._status(True, response=SimpleNamespace(status_code=401))

@@ -265,7 +265,7 @@ def _anpr_tuner_status(pm2):
     if pm2 is not None and pm2.get(ANPR_TUNER_NAME):
         info.update(pm2[ANPR_TUNER_NAME])
     try:
-        resp = request("GET", "http://127.0.0.1:%d/api/estado" % ANPR_TUNER_PORT,
+        resp = request("GET", "http://127.0.0.1:%d/" % ANPR_TUNER_PORT,
                        timeout=(2, 5))
         info["online"] = resp.status_code in (200, 401)
         info["httpStatus"] = resp.status_code
