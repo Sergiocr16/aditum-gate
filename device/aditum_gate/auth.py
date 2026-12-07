@@ -31,6 +31,8 @@ log = logging.getLogger("aditum.auth")
 PUBLIC_PATHS = {"/", "/admin", "/admin/login", "/admin/logout", "/admin/session",
                 "/anpr-event"}
 
+ANPR_TUNER_PREFIX = "/admin/afinador"
+
 UNPROVISIONED_LOG_INTERVAL = 60  # segundos entre logs de "sin provisionar"
 _last_unprovisioned_log = 0.0
 
@@ -48,6 +50,12 @@ def init_auth(app, settings):
         global _last_unprovisioned_log
 
         if request.path in PUBLIC_PATHS:
+            return None
+        # Panel del afinador ANPR: NO es publico. Lo protege su propia vista
+        # (anpr_tuner_proxy) con la sesion del /admin, mas estricta que este
+        # filtro (no acepta el token del dispositivo ni equipos sin
+        # provisionar); se salta aca para que sin sesion redirija al login.
+        if request.path == ANPR_TUNER_PREFIX or request.path.startswith(ANPR_TUNER_PREFIX + "/"):
             return None
 
         # Una persona logueada en el editor local (cookie de sesion admin) es

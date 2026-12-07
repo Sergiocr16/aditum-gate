@@ -105,8 +105,10 @@ class AnprTunerPanelProxyTest(unittest.TestCase):
         self.addCleanup(port.stop)
         _FakeTuner.seen = []
 
-    def _client(self, anpr=True, login=True):
+    def _client(self, anpr=True, login=True, token=None):
         settings = Settings({"anpr": {"enabled": anpr}}, "test")
+        if token:
+            settings.device_token = token
         app = api_module.create_app(settings, gates=mock.Mock(), hikvision_service=None,
                                     screen=mock.Mock())
         app.testing = True
@@ -128,11 +130,20 @@ class AnprTunerPanelProxyTest(unittest.TestCase):
         self.assertEqual(_FakeTuner.seen, [])
 
     def test_el_token_del_dispositivo_no_alcanza(self):
-        client = self._client(login=False)
+        client = self._client(login=False, token="tok-123")
         resp = client.post("/admin/afinador/api/auto/encender?camara=x",
-                           headers={"X-Requested-With": "anpr-tuner", "Authorization": "Bearer algo"})
-        self.assertIn(resp.status_code, (401,))
+                           headers={"X-Requested-With": "anpr-tuner", "Authorization": "Bearer tok-123"})
+        self.assertEqual(resp.status_code, 401)
         self.assertEqual(_FakeTuner.seen, [])
+
+    def test_equipo_provisionado_sin_sesion_lleva_al_login(self):
+        client = self._client(login=False, token="tok-123")
+        resp = client.get("/admin/afinador/")
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(resp.headers["Location"].endswith("/admin"))
+        self.assertEqual(_FakeTuner.seen, [])
+        # el resto del API sigue exigiendo el token
+        self.assertEqual(client.get("/status").status_code, 401)
 
     def test_con_sesion_sirve_el_panel(self):
         client = self._client()
