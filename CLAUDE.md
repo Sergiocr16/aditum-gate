@@ -34,7 +34,10 @@ que vive en **su propio repo** (`anpr-tuner`, al lado de este, nunca dentro:
 `git clean -fd` lo borraría). Solo trabaja con `anpr.enabled`; sin ANPR o sin
 el repo instalado queda en espera. `self-update.sh` (sección 4b) lo clona la
 primera vez y delega la actualización en `anpr-tuner/deploy/self-update.sh`.
-La vista de Salud lo muestra con el puerto de su panel (8090). No va en
+La vista de Salud lo muestra con el puerto de su panel (8090) y un enlace a
+`/admin/afinador/` (`device/aditum_gate/anpr_tuner_proxy.py`): reenvía al
+panel local y exige la sesión del `/admin` (el token del dispositivo no
+alcanza), así el 8090 nunca se publica. No va en
 `PM2_PROCESS_NAMES`: reiniciarlo devuelve las cámaras a su respaldo por un
 momento. Los dos procesos propios:
 

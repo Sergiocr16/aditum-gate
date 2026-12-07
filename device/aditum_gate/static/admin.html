@@ -2568,6 +2568,12 @@
       return svcTile(svcIcons[s.name] || 'server', k, s.label || s.name,
                      sub.join(' · '), s.online ? 'EN LÍNEA' : 'CAÍDO');
     });
+    const tuner = (h.services || []).find((s) => s.name === 'anpr-tuner');
+    if (tuner && tuner.online) {
+      svc.push('<a class="tile svc" href="/admin/afinador/" target="_blank" rel="noopener">' + ico('scan', '') +
+        '<div class="svc-main"><div class="svc-head"><div class="t-name">Abrir panel del afinador ANPR</div></div>' +
+        '<div class="t-sub">Exposición, infrarrojo y escena de las cámaras; credenciales de cada cámara</div></div></a>');
+    }
     if (h.kioskExpected) svc.push(svcTile('monitor', '', 'Kiosk de pantalla', 'activado por configuración', ''));
     parts.push('<div class="dgrid status">' + svc.join('') + '</div>');
     if (h.pm2Available === false) {

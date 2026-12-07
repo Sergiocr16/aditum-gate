@@ -22,7 +22,7 @@ from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.serving import ThreadedWSGIServer
 
 from . import admin_auth, github_token, health, maintenance
-from . import anpr_camera_diag
+from . import anpr_camera_diag, anpr_tuner_proxy
 from .anpr import AnprCameraError, camera_host, http_status_for, normalize_plate
 from .anpr_captures import REASON_NOT_AUTHORIZED, REASON_UNREADABLE
 from .anpr_dedupe import RecentPlateFilter
@@ -198,6 +198,8 @@ def create_app(settings, gates, hikvision_service, screen, leds=None,
     admin_auth.load_credentials()  # siembra el default si falta
 
     init_auth(app, settings)
+    # Panel del afinador ANPR en /admin/afinador/ (exige la sesion del /admin)
+    anpr_tuner_proxy.register(app, settings)
 
     # ------------------------------------------------------------
     # Publico: health minimo, sin informacion del dispositivo
