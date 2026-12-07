@@ -546,10 +546,15 @@ def create_app(settings, gates, hikvision_service, screen, leds=None,
         # camaras aca a proposito: su direccion es de Aditum (anpr_camera,
         # TAR-1030) y duplicarla en cada Pi seria una segunda fuente de
         # verdad que se desincroniza al cambiar una IP.
+        # Loopback NO: Python lo cuenta como "privado", y todo tunel
+        # (cloudflared, remoteiot) entrega las requests de internet como
+        # 127.0.0.1 — nginx lo pasa tal cual en X-Forwarded-For. La camara
+        # siempre llega con su IP de la LAN.
         try:
-            return ipaddress.ip_address(ip).is_private
+            addr = ipaddress.ip_address(ip)
         except ValueError:
             return False
+        return addr.is_private and not addr.is_loopback
 
     def _raw_multipart_parts(req):
         # Respaldo tolerante al formato de la camara: Werkzeug solo trata una

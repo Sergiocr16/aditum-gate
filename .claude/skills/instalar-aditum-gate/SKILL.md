@@ -100,6 +100,13 @@ curl -s localhost:8080/ | grep ok  # API viva
   compatibilidad); el backend lo provisiona con `PUT /token` al registrar el
   Entry Point. Recordarselo al operador si queda en `false`.
 - La identidad (`deviceId`) se define en /admin → Identidad.
+- Acceso remoto: el doctor (seccion "Acceso remoto") debe mostrar el tunel
+  Cloudflare conectado. Si no hay tunel, el operador corre en su Mac
+  `python3 scripts/gate_tunnel.py create <deviceId>` y pega la linea en el
+  Pi (o la pega cuando bootstrap pide el token); el Entry Point en Aditum
+  es la URL aleatoria que imprime ese comando. Soporte remoto (SSH/VNC por
+  el tunel, con login de Access): `gate_tunnel.py support <deviceId>`
+  (ver docs/API.md, "Tunel Cloudflare").
 
 ### 7. Reporte final
 

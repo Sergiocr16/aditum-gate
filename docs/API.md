@@ -2,8 +2,11 @@
 
 Contrato del API HTTP que expone cada Raspberry Pi (Flask, puerto **8080**)
 para que el backend de Aditum (aditum-jh) lo administre. La URL base de cada
-dispositivo es su **Entry Point** registrado en Aditum (la URL del túnel
-remoteiot — ver [Modelo de amenaza](#modelo-de-amenaza)).
+dispositivo es su **Entry Point** registrado en Aditum: la URL de su túnel
+Cloudflare, `https://<12 caracteres aleatorios>.<dominio>` (ver
+[Túnel Cloudflare](#túnel-cloudflare-entry-point) y
+[Modelo de amenaza](#modelo-de-amenaza)). Durante la transición, los equipos
+sin migrar siguen con la URL del túnel remoteiot.
 
 El nginx `:80` de cada Pi enruta las rutas de este API a Flask `:8080` en
 **todas las variantes** — en los pedestales el resto de la URL (`/`) sirve
@@ -1296,15 +1299,80 @@ re-provisionar de inmediato o dejar el equipo desvinculado a propósito.
 
 ## Modelo de amenaza
 
-- **El Entry Point registrado en Aditum debe ser siempre la URL del túnel
-  remoteiot, nunca una IP/puerto forwardeado del router del condominio**
-  (eso enviaría el token en claro por internet).
+- **El Entry Point registrado en Aditum debe ser siempre la URL HTTPS del
+  túnel del equipo (Cloudflare; remoteiot en los que no migraron), nunca una
+  IP/puerto forwardeado del router del condominio** (eso enviaría el token
+  en claro por internet).
+- Todo túnel entrega las requests de internet al Pi como `127.0.0.1`: por eso
+  no hay bypass por loopback y el filtro de IP de `/anpr-event` rechaza
+  loopback. Además el túnel Cloudflare no publica `/anpr-event` (404 en el
+  borde).
 - Token único por dispositivo: el radio de daño de una filtración es un Pi,
   y se cierra rotando (`PUT /token`) o revocando (`DELETE /token`).
 - El backend guarda solo SHA-256 de los tokens; el token nunca va al browser.
 - Fuera de alcance deliberadamente (no sobre-ingeniar para este despliegue):
   mTLS, firma HMAC por request, anti-replay con nonce.
-- Hardening opcional en el Pi: `ufw` limitando :8080 al túnel y localhost.
+- Hardening opcional en el Pi: `ufw` limitando :8080 a localhost (el túnel
+  entra por localhost).
+
+## Túnel Cloudflare (Entry Point)
+
+Reemplaza a remoteiot. Cada equipo tiene **su propio túnel** administrado
+desde Cloudflare (no hay config del túnel en el Pi):
+
+| | |
+|---|---|
+| URL | `https://<12 caracteres aleatorios>.<dominio>`, ej. `https://k7q2m9x4ta1c.<dominio>`. **Aleatoria a propósito**: no se deriva del deviceId, así que no se puede adivinar ni recorrer la flota. Un solo nivel de subdominio (el certificado comodín gratis cubre `*.dominio` y además evita que cada subdominio aparezca en los logs públicos de Certificate Transparency). Si una URL se filtra: `gate_tunnel.py create <deviceId> --new-hostname` y actualizar el Entry Point. Es una capa extra: la credencial sigue siendo el token del dispositivo. |
+| Identificación | El deviceId solo aparece en el **nombre del túnel** (`aditum-gate-<deviceid>`) y en el **comentario del DNS**, visibles solo dentro de la cuenta de Cloudflare. `gate_tunnel.py list` da equipo → URL, estado y puerto. |
+| Destino en el Pi | `127.0.0.1:80` (código nuevo: nginx → API, `/admin`, pantalla) o `127.0.0.1:8080` (instalaciones viejas, igual que remoteiot). Se cambia sin tocar el Pi: `gate_tunnel.py set-port`. |
+| No publicado | `/anpr-event` (404 en Cloudflare: solo lo usan las cámaras desde la LAN). |
+| Soporte (SSH / VNC) | Dos URLs aleatorias más por equipo: terminal → `127.0.0.1:22` y escritorio → `127.0.0.1:5900`, **siempre detrás de Cloudflare Access** (login por correo con la política reutilizable `aditum-gate-soporte`; las apps de Access se crean antes de publicar las reglas). Se abren en el navegador, o desde la Mac con `cloudflared access` + `ssh` / RealVNC Viewer (funciona con cualquier autenticación de VNC). `gate_tunnel.py support <deviceId>` da los enlaces y comandos. Reemplaza el VNC por remoteiot en equipos sin Raspberry Pi Connect. `doctor.sh` avisa si SSH o VNC no escuchan en el Pi (no se habilitan solos). |
+| En el Pi | servicio systemd `cloudflared` con el token de ese túnel. Estado en `/admin` → Salud y en `doctor.sh`. |
+
+**Para aditum-jh no cambia nada salvo el Entry Point**: mismos endpoints,
+mismos headers de token. Cloudflare corta una request a los 100 s (más que
+cualquier operación del API, incluida `/anpr-test`).
+
+**Configuración inicial de Cloudflare (una sola vez por cuenta):**
+
+1. *Zero Trust*: activarlo (plan Free) con un *team name*; el panel de los
+   técnicos queda en `https://<team>.cloudflareaccess.com`. En *Settings →
+   Authentication* dejar habilitado *One-time PIN* (login con código por
+   correo).
+2. *Política reutilizable* en *Zero Trust → Access controls → Policies*:
+   nombre `aditum-gate-soporte`, acción *Allow*, sesión 8 h, *Include →
+   Emails* = los correos de soporte. Quién entra por SSH/VNC se administra
+   **solo** ahí (agregar o quitar un técnico no toca equipos ni código).
+3. *API token* custom en *My Profile → API Tokens* con los permisos de
+   [`scripts/gate_tunnel.env.example`](../scripts/gate_tunnel.env.example),
+   limitado a la zona del dominio de los equipos (y con vencimiento corto en
+   pruebas).
+4. En la Mac del operador: copiar esa plantilla a
+   `~/.config/aditum-gate/cloudflare.env` (`chmod 600`) y completarla. **La
+   API key nunca va al repo ni a un Pi**: controla túneles, DNS y Access de
+   toda la flota. Los Pis solo reciben el token de su propio túnel.
+
+**Enrolar un equipo** (nuevo o existente, con código viejo o nuevo):
+
+1. En la Mac del operador: `python3 scripts/gate_tunnel.py create GATE-CR-0034
+   --port 80` (o `--port 8080` si el equipo tiene una instalación vieja).
+   Crea el túnel, su URL aleatoria y sus reglas, e imprime la URL (el Entry
+   Point) y una línea.
+2. En el Pi (Raspberry Pi Connect): pegar esa línea. Instala `cloudflared`
+   (`.deb` según la arquitectura, 32 o 64 bits) y lo deja como servicio.
+   En una instalación con `bootstrap.sh` no hace falta la línea aparte:
+   si el equipo no tiene túnel, bootstrap **pide el token** (acepta el token
+   solo o la línea completa; Enter lo omite). Sin teclado:
+   `ADITUM_TUNNEL_TOKEN=<token>`. Re-correr bootstrap en un equipo con el
+   túnel activo no pregunta ni lo toca.
+3. Verificar `https://<url del equipo>/status` y cambiar el Entry
+   Point en Aditum. Rollback: volver a poner la URL de remoteiot mientras
+   ambos túneles convivan.
+
+Para la flota entera: `gate_tunnel.py create-bulk equipos.txt` genera un CSV
+(permisos 600, **contiene tokens**) con el Entry Point y la línea de cada
+equipo. La línea incluye el token del túnel: es una credencial, no se pega
+en tickets ni chats.
 
 ## Modelo de datos sugerido en aditum-jh
 

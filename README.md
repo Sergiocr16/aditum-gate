@@ -154,8 +154,12 @@ Todos los endpoints del Pi exigen el token del dispositivo
 línea** (login de persona, superusuario local). Público solo: `GET /`
 (health mínimo), el HTML de `/admin` y su flujo de login. Detalles, flujo de rotación en dos fases y modelo de
 amenaza: [`docs/API.md`](docs/API.md). Regla operativa clave: el Entry Point
-registrado en Aditum debe ser siempre la URL del túnel remoteiot, nunca un
-port-forward del router.
+registrado en Aditum debe ser siempre la URL HTTPS del túnel Cloudflare del
+equipo (`https://<aleatorio>.<dominio>`; remoteiot en los que no migraron),
+nunca un port-forward del router. Enrolar un equipo:
+`python3 scripts/gate_tunnel.py create <deviceId>` en la Mac del operador y
+pegar la línea que imprime en el Pi — detalle en
+[`docs/API.md`](docs/API.md#túnel-cloudflare-entry-point).
 
 ## Instalación (un solo comando)
 
@@ -199,9 +203,16 @@ El instalador (`scripts/bootstrap.sh`) hace todo y es **idempotente**
    cuando el proceso está reiniciando (nunca un "502 Bad Gateway" pelado;
    el site se regenera en cada self-update si la config o el template
    cambian).
-4. **Configura**: lanza el wizard (`scripts/configure.py`), que sugiere como
-   defaults los valores detectados en la instalación vieja (doorId,
-   deviceName, etc.) y valida el resultado contra el schema.
+4. **Configura** sin trabar la instalación: al **principio** pregunta solo
+   tres cosas — nombre del dispositivo (`deviceId`), nombre del condominio y
+   el token del túnel Cloudflare (lo imprime `gate_tunnel.py create` en la
+   Mac del operador; Enter lo omite) — y el resto corre desatendido. La
+   config parte de `config-default.json` (portones estándar, sin lectores ni
+   pantalla) con el polling de config activo cada 40 s: el tipo de equipo,
+   lectores y pantalla llegan desde Aditum o se ajustan en `/admin`. Una
+   config existente se conserva sin preguntar. `ADITUM_FULL_WIZARD=1` usa
+   el wizard completo (`scripts/configure.py --full`, con los valores de
+   la instalación vieja como defaults).
 5. **Habilita el auto-update**: systemd timer cada 15 min.
 
 Requisitos previos en una Pi virgen: Raspbian, red, y el acceso remoto de
@@ -280,7 +291,9 @@ ADITUM_SCANNERS='[{"role":"entry","doorId":"118","deviceName":"Newtologic  4010E
 
 Otras variables: `ADITUM_GH_TOKEN` (token de lectura del repo privado),
 `ADITUM_BRANCH` (pin de branch por Pi), `ADITUM_RECONFIGURE=1`
-(forzar el wizard), `ADITUM_HOME`, `ADITUM_USER` (usuario de la instalación),
+(regenerar la config), `ADITUM_DEVICE_ID` / `ADITUM_PLACE_NAME` (responden
+las dos preguntas), `ADITUM_TUNNEL_TOKEN` (token del túnel, sin preguntar),
+`ADITUM_FULL_WIZARD=1` (wizard completo), `ADITUM_HOME`, `ADITUM_USER` (usuario de la instalación),
 `ADITUM_CONFIG_FILE` (config preparada local, alternativa a
 `ADITUM_CONFIG_URL`), `ADITUM_ADMIN_USER` / `ADITUM_ADMIN_PASSWORD` (siembra
 de las credenciales del editor en línea), y las del wizard

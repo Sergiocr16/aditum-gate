@@ -16,7 +16,7 @@ import time
 
 from datetime import datetime, timezone
 
-from .httpclient import request
+from .httpclient import isapi_request, request
 from .settings import REPO_ROOT
 
 log = logging.getLogger("aditum.health")
@@ -37,7 +37,17 @@ SERVICE_LABELS = {
     "aditum-web": "Pantalla / WebSocket",
     "web-server-3000": "Server web :3000",
     ANPR_TUNER_NAME: "Afinador ANPR",
+    "cloudflared": "Acceso remoto (tunel Cloudflare)",
 }
+
+# Tunel Cloudflare (acceso remoto / Entry Point). Lo instala la linea de
+# scripts/gate_tunnel.py o bootstrap.sh con ADITUM_TUNNEL_TOKEN; no es un
+# proceso PM2 sino un servicio systemd propio. Sin la unit no se reporta
+# (equipo todavia en remoteiot). cloudflared expone /ready en el primer
+# puerto libre de 20241-20245: 200 = conectado a Cloudflare, 503 = sin
+# conexiones aunque el servicio este activo.
+CLOUDFLARED_UNIT = "/etc/systemd/system/cloudflared.service"
+CLOUDFLARED_METRICS_PORTS = range(20241, 20246)
 
 
 def list_input_devices():
@@ -254,6 +264,10 @@ def services_status(settings):
     if getattr(settings, "anpr_enabled", False):
         services.append(_anpr_tuner_status(pm2))
 
+    tunnel = _tunnel_status()
+    if tunnel is not None:
+        services.append(tunnel)
+
     return {"services": services, "pm2Available": pm2 is not None}
 
 
@@ -273,6 +287,47 @@ def _anpr_tuner_status(pm2):
         info["online"] = False
         info["error"] = "el panel no responde en el puerto %d" % ANPR_TUNER_PORT
         log.debug("Afinador ANPR sin responder: %s", e)
+    return info
+
+
+def _cloudflared_ready():
+    """Conexiones activas del tunel segun /ready, o None si no hay metricas.
+    Sin reintentos (sesion ISAPI): un 503 aca es la respuesta, no un error
+    transitorio."""
+    for port in CLOUDFLARED_METRICS_PORTS:
+        try:
+            resp = isapi_request("GET", "http://127.0.0.1:%d/ready" % port,
+                                 timeout=(1, 2))
+            data = resp.json()
+        except Exception:
+            continue
+        if isinstance(data, dict) and "readyConnections" in data:
+            return int(data.get("readyConnections") or 0)
+    return None
+
+
+def _tunnel_status():
+    if not os.path.exists(CLOUDFLARED_UNIT):
+        return None
+    info = {"name": "cloudflared", "label": SERVICE_LABELS["cloudflared"]}
+    try:
+        result = subprocess.run(["systemctl", "is-active", "cloudflared"],
+                                capture_output=True, text=True, timeout=5)
+        state = result.stdout.strip() or "unknown"
+    except Exception as e:
+        log.warning("No se pudo consultar cloudflared: %s", e)
+        state = "unknown"
+    info["status"] = state
+    if state != "active":
+        info["online"] = False
+        info["error"] = "servicio cloudflared %s" % state
+        return info
+    ready = _cloudflared_ready()
+    info["connections"] = ready
+    # Sin metricas (version vieja) el servicio activo es el mejor dato
+    info["online"] = ready is None or ready > 0
+    if ready == 0:
+        info["error"] = "sin conexion con Cloudflare"
     return info
 
 

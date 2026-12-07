@@ -17,7 +17,11 @@
 #   ADITUM_USER=pi                     usuario de la instalacion vieja
 #   ADITUM_BRANCH=production           branch a trackear
 #   ADITUM_GH_TOKEN=...                token de lectura del repo (privado)
-#   ADITUM_RECONFIGURE=1               forzar el wizard aunque haya config
+#   ADITUM_TUNNEL_TOKEN=...            token del tunel Cloudflare del equipo
+#                                      (scripts/gate_tunnel.py create)
+#   ADITUM_RECONFIGURE=1               regenerar la config aunque ya exista
+#   ADITUM_DEVICE_ID / ADITUM_PLACE_NAME  responden las 2 preguntas de config
+#   ADITUM_FULL_WIZARD=1               wizard completo (tipo, lectores, GPIO...)
 #   ADITUM_CONFIG_URL=... / ADITUM_CONFIG_FILE=...   config preparada
 #   ADITUM_NONINTERACTIVE=1 + ADITUM_DEVICE_ID etc.  (ver configure.py)
 # ============================================================================
@@ -32,6 +36,11 @@ BRANCH="${ADITUM_BRANCH:-production}"
 BACKUP_DIR="/home/$PI_USER/aditum-backup-$(date +%Y%m%d-%H%M%S)"
 LOCK_FILE="${ADITUM_LOCK_FILE:-/var/lock/aditum-update.lock}"
 LOG_FILE=/var/log/aditum-bootstrap.log
+
+# Lineas de crontab de la instalacion vieja (reinicios de pm2/nginx/equipo y
+# scripts de aditum-gate). "aditum" a secas se llevaba puesto cualquier otro
+# proyecto del mismo usuario (ej. aditum-incidents en el Pi de banco).
+LEGACY_CRON_RE='pm2|nginx|aditum-gate|/sbin/reboot'
 
 log()  { echo -e "\n==> $*"; }
 warn() { echo "AVISO: $*" >&2; }
@@ -123,7 +132,7 @@ preflight() {
 backup_and_harvest() {
   local has_old=0
   [ -d "$REPO_DIR" ] && has_old=1
-  crontab -u "$PI_USER" -l 2>/dev/null | grep -qE 'pm2|nginx|aditum' && has_old=1
+  crontab -u "$PI_USER" -l 2>/dev/null | grep -qE "$LEGACY_CRON_RE" && has_old=1
   [ -f /etc/systemd/system/pm2-$PI_USER.service ] && has_old=1
   [ "$has_old" = 1 ] || { log "Pi virgen: no hay nada que respaldar"; return 0; }
 
@@ -179,7 +188,7 @@ teardown_legacy() {
   for u in "$PI_USER" root; do
     if crontab -u "$u" -l >/dev/null 2>&1; then
       local filtered
-      filtered="$(crontab -u "$u" -l | grep -vE 'pm2|nginx|aditum|/sbin/reboot' || true)"
+      filtered="$(crontab -u "$u" -l | grep -vE "$LEGACY_CRON_RE" || true)"
       if [ -n "$(echo "$filtered" | tr -d '[:space:]')" ]; then
         echo "$filtered" | crontab -u "$u" -
       else
@@ -267,16 +276,13 @@ setup_web_deps() {
 run_configurator() {
   cd "$REPO_DIR"
 
+  # Una config existente se conserva sin preguntar (re-correr bootstrap no
+  # debe trabarse ni pisar la config que vino de Aditum)
   if [ -f config-runtime.json ] && [ "${ADITUM_RECONFIGURE:-0}" != 1 ]; then
     local current_id
     current_id="$(.venv/bin/python3 -c 'import json;print(json.load(open("config-runtime.json")).get("deviceId",""))' 2>/dev/null || true)"
-    if [ "${ADITUM_NONINTERACTIVE:-0}" = 1 ] || [ ! -r /dev/tty ]; then
-      log "Config existente de '$current_id' conservada (ADITUM_RECONFIGURE=1 para regenerar)"
-      return 0
-    fi
-    local answer
-    read -r -p "Ya hay configuracion para '$current_id'. ¿Conservarla? [S/n] " answer </dev/tty || answer=""
-    case "$answer" in n|N|no|NO) ;; *) log "Configuracion conservada"; return 0 ;; esac
+    log "Config existente de '$current_id' conservada (ADITUM_RECONFIGURE=1 para regenerar)"
+    return 0
   fi
 
   if [ -n "${ADITUM_CONFIG_URL:-}" ]; then
@@ -285,6 +291,9 @@ run_configurator() {
     .venv/bin/python3 scripts/configure.py --from-file /tmp/aditum-config.json
   elif [ -n "${ADITUM_CONFIG_FILE:-}" ]; then
     .venv/bin/python3 scripts/configure.py --from-file "$ADITUM_CONFIG_FILE"
+  elif [ "${ADITUM_FULL_WIZARD:-0}" != 1 ] && [ -n "${ADITUM_DEVICE_ID:-}" ] && [ -n "${ADITUM_PLACE_NAME:-}" ]; then
+    log "Config rapida de '$ADITUM_DEVICE_ID' (el resto llega desde Aditum o /admin)"
+    .venv/bin/python3 scripts/configure.py
   elif [ "${ADITUM_NONINTERACTIVE:-0}" = 1 ]; then
     .venv/bin/python3 scripts/configure.py --non-interactive
   else
@@ -310,6 +319,113 @@ install_variant_extras() {
     log "Extras NeoPixel (pip pinneado)"
     .venv/bin/pip install -q -r device/requirements-neopixel.txt
   fi
+}
+
+# Preguntas de la instalacion, TODAS al principio para que el resto corra
+# desatendido: nombre del dispositivo y del condominio (solo si hay que crear
+# config) y el token del tunel (install_tunnel). Lo demas sale de
+# config-default.json y llega despues desde Aditum o /admin (configure.py,
+# modo rapido). ADITUM_FULL_WIZARD=1 vuelve al wizard completo.
+needs_new_config() {
+  [ -f "$REPO_DIR/config-runtime.json" ] && [ "${ADITUM_RECONFIGURE:-0}" != 1 ] && return 1
+  [ -n "${ADITUM_CONFIG_URL:-}${ADITUM_CONFIG_FILE:-}" ] && return 1
+  [ "${ADITUM_FULL_WIZARD:-0}" = 1 ] && return 1
+  return 0
+}
+
+tty_ask() {  # tty_ask "Pregunta" "default" -> respuesta en stdout
+  local answer suffix=""
+  [ -n "$2" ] && suffix=" [$2]"
+  printf '%s%s: ' "$1" "$suffix" > /dev/tty
+  IFS= read -r answer < /dev/tty || answer=""
+  printf '%s' "${answer:-$2}"
+}
+
+ask_setup() {
+  needs_new_config || return 0
+  [ "${ADITUM_NONINTERACTIVE:-0}" = 1 ] && return 0
+  { : < /dev/tty; } 2>/dev/null || return 0
+  local id="${ADITUM_DEVICE_ID:-}" place="${ADITUM_PLACE_NAME:-}" prev=""
+  [ -f "$REPO_DIR/device-id.txt" ] && prev="$(tr -d '[:space:]' < "$REPO_DIR/device-id.txt")"
+  echo > /dev/tty
+  echo "=== Aditum Gate: datos del equipo ===" > /dev/tty
+  until printf '%s' "$id" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]{1,40}$'; do
+    [ -n "$id" ] && echo "  Solo letras, numeros y guiones (ej. GATE-CR-0034)" > /dev/tty
+    id="$(tty_ask "Nombre del dispositivo (deviceId)" "$prev")"
+  done
+  while [ -z "$place" ]; do
+    place="$(tty_ask "Nombre del condominio" "")"
+  done
+  export ADITUM_DEVICE_ID="$id" ADITUM_PLACE_NAME="$place"
+}
+
+# Tunel Cloudflare (acceso remoto / Entry Point). El token es el del tunel
+# de ESTE equipo (lo imprime `scripts/gate_tunnel.py create` en la Mac del
+# operador), NO la API key de Cloudflare, que nunca llega al Pi.
+#   - ADITUM_TUNNEL_TOKEN=<token>: se instala/reemplaza sin preguntar.
+#   - Sin variable y con tunel ya activo: no se toca (re-correr bootstrap
+#     en un equipo enrolado no debe preguntar ni cortar el acceso).
+#   - Sin variable, sin tunel y con terminal: se pide (Enter = omitir).
+# Va temprano en main(): si un paso posterior falla, el equipo ya es
+# alcanzable para repararlo. El token NO se loguea (queda en la unit
+# systemd que escribe cloudflared).
+ask_tunnel_token() {
+  [ "${ADITUM_NONINTERACTIVE:-0}" = 1 ] && return 0
+  { : < /dev/tty; } 2>/dev/null || return 0
+  local token
+  {
+    echo
+    echo "Tunel Cloudflare (acceso remoto / Entry Point de Aditum)."
+    echo "Pegar el token del tunel de este equipo, o la linea completa que"
+    echo "imprime en la Mac del operador:"
+    echo "  python3 scripts/gate_tunnel.py create ${ADITUM_DEVICE_ID:-<deviceId>}"
+    printf "Token (no se muestra al escribir, Enter para omitir): "
+  } > /dev/tty
+  IFS= read -rs token < /dev/tty || token=""
+  echo > /dev/tty
+  # Si pegaron la linea entera, el token es la ultima palabra
+  token="${token##* }"
+  printf '%s' "$token"
+}
+
+install_tunnel() {
+  local token="${ADITUM_TUNNEL_TOKEN:-}"
+  if [ -z "$token" ]; then
+    if systemctl is-active --quiet cloudflared 2>/dev/null; then
+      log "Tunel Cloudflare ya activo (ADITUM_TUNNEL_TOKEN=<token> para reemplazarlo)"
+      return 0
+    fi
+    token="$(ask_tunnel_token)"
+    if [ -z "$token" ]; then
+      warn "Sin tunel Cloudflare: el equipo no sera alcanzable desde Aditum hasta enrolarlo"
+      return 0
+    fi
+  fi
+  if ! printf '%s' "$token" | grep -Eq '^[A-Za-z0-9_=+/.-]{40,}$'; then
+    warn "Eso no parece un token de tunel Cloudflare: se omite el tunel"
+    return 0
+  fi
+  local arch deb=/tmp/cloudflared.deb i
+  arch="$(dpkg --print-architecture)"
+  log "Instalando tunel Cloudflare (cloudflared $arch)"
+  # Un fallo del tunel no aborta la instalacion (set -e): se avisa y sigue
+  if ! command -v cloudflared >/dev/null; then
+    if ! { curl -fsSL -o "$deb" \
+             "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$arch.deb" \
+           && dpkg -i "$deb"; }; then
+      rm -f "$deb"
+      warn "No se pudo instalar cloudflared ($arch): sin tunel por ahora"
+      return 0
+    fi
+    rm -f "$deb"
+  fi
+  cloudflared service uninstall >/dev/null 2>&1 || true
+  cloudflared service install "$token" >/dev/null 2>&1 || true
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    systemctl is-active --quiet cloudflared && { log "Tunel Cloudflare activo"; return 0; }
+    sleep 2
+  done
+  warn "cloudflared no quedo activo (token invalido?): journalctl -u cloudflared"
 }
 
 configure_nginx() {
@@ -389,7 +505,11 @@ verify_and_summarize() {
   echo
   echo " Pendientes:"
   echo "   - Provisionar token si falta: PUT /token o device-token.txt (ver docs/API.md)"
-  echo "   - Registrar el Entry Point en Aditum con la URL del tunel remoteiot"
+  if systemctl is-active --quiet cloudflared 2>/dev/null; then
+    echo "   - Registrar el Entry Point en Aditum: la URL que imprimio gate_tunnel.py create (o 'gate_tunnel.py list')"
+  else
+    echo "   - Tunel Cloudflare: scripts/gate_tunnel.py create <deviceId> y pegar la linea aca"
+  fi
   echo "   - Editor local de config: http://localhost:8080/admin"
   echo "============================================================"
   pm2 status || true
@@ -401,6 +521,8 @@ verify_and_summarize() {
 # ----------------------------------------------------------------------------
 main() {
   preflight
+  ask_setup
+  install_tunnel
   backup_and_harvest
   teardown_legacy
   install_base_packages

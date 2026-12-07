@@ -170,6 +170,17 @@ class CameraPayloadTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assert_photos_saved()
 
+    def test_por_el_tunel_se_rechaza(self):
+        # cloudflared/remoteiot -> nginx: remote_addr y X-Forwarded-For son
+        # 127.0.0.1. Python cuenta loopback como "privado": no debe pasar.
+        resp = self.post_raw(hikvision_body(hikvision_xml()), remote_addr="127.0.0.1",
+                             headers={"X-Forwarded-For": "127.0.0.1"})
+        self.assertEqual(resp.status_code, 403)
+        # Tunel directo a :8080 (instalaciones viejas): loopback sin XFF
+        resp = self.post_raw(hikvision_body(hikvision_xml()), remote_addr="127.0.0.1")
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(self.captures.list(), ([], 0))
+
     def test_ip_publica_se_rechaza_sin_guardar_nada(self):
         resp = self.post_raw(hikvision_body(hikvision_xml()), remote_addr="8.8.8.8")
         self.assertEqual(resp.status_code, 403)
