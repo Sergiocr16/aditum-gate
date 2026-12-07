@@ -27,8 +27,16 @@ flag al schema + `settings.py`, no un branch ni un archivo paralelo.
 
 ## Arquitectura
 
-Dos procesos supervisados por PM2 (`ecosystem.config.js`); no hay otro
-supervisor ni cron de reinicio:
+Dos procesos propios supervisados por PM2 (`ecosystem.config.js`); no hay otro
+supervisor ni cron de reinicio. Un tercer proceso PM2, **`anpr-tuner`**
+(`scripts/anpr-tuner.sh`), lanza el afinador de imagen de las cámaras ANPR,
+que vive en **su propio repo** (`anpr-tuner`, al lado de este, nunca dentro:
+`git clean -fd` lo borraría). Solo trabaja con `anpr.enabled`; sin ANPR o sin
+el repo instalado queda en espera. `self-update.sh` (sección 4b) lo clona la
+primera vez y delega la actualización en `anpr-tuner/deploy/self-update.sh`.
+La vista de Salud lo muestra con el puerto de su panel (8090). No va en
+`PM2_PROCESS_NAMES`: reiniciarlo devuelve las cámaras a su respaldo por un
+momento. Los dos procesos propios:
 
 1. **`aditum-device`** = `device/main.py` — un único proceso Python con
    threads: Flask :8080 (portones GPIO, Hikvision ISAPI, health, editor

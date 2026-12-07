@@ -2556,10 +2556,11 @@
     // Servicios
     parts.push('<div class="dsec">Servicios</div>');
     const svcIcons = { 'aditum-device': 'cpu', 'aditum-web': 'monitor',
-                       'web-server-3000': 'server' };
+                       'web-server-3000': 'server', 'anpr-tuner': 'scan' };
     const svc = (h.services || []).map((s) => {
       const k = s.online ? 'ok' : 'bad';
       const sub = [s.name];
+      if (s.port) sub.push('panel en el puerto ' + s.port);
       if (typeof s.restarts === 'number') sub.push('↺ ' + s.restarts);
       const u = fmtUptime(s.uptimeSec);
       if (u) sub.push(u);

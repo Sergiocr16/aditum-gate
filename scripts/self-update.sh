@@ -211,6 +211,29 @@ nginx_refresh() {
 nginx_refresh || log "AVISO: seccion nginx fallo (no fatal)"
 
 # ------------------------------------------------------------------
+# 4b. Afinador ANPR (repo hermano anpr-tuner; nunca aborta la pasada)
+# ------------------------------------------------------------------
+# Repo aparte, al lado de este: se clona la primera vez que el equipo tiene
+# anpr.enabled y desde ahi se actualiza solo con su propio script (sigue su
+# rama main, solo fast-forward, corre sus tests y reinicia el afinador si
+# cambio). El token de GitHub del equipo debe poder leer tambien ese repo.
+# Lo mantiene corriendo el proceso PM2 "anpr-tuner" (scripts/anpr-tuner.sh).
+TUNER_DIR="${ANPR_TUNER_DIR:-$(dirname "$REPO_DIR")/anpr-tuner}"
+ANPR_ON="$(.venv/bin/python3 -c 'import json;c=json.load(open("config-runtime.json"));print(1 if c.get("anpr",{}).get("enabled") is True else 0)' 2>/dev/null || echo 0)"
+if [ "$ANPR_ON" = 1 ] && [ ! -e "$TUNER_DIR" ]; then
+  TUNER_URL="${ANPR_TUNER_URL:-$(git remote get-url origin | sed -E 's#/[^/]+$#/anpr-tuner.git#')}"
+  log "ANPR activo y sin afinador: clonando anpr-tuner"
+  if git clone --quiet --branch "${ANPR_TUNER_BRANCH:-main}" "$TUNER_URL" "$TUNER_DIR"; then
+    chown -R --reference="$REPO_DIR" "$TUNER_DIR"
+  else
+    log "AVISO: no se pudo clonar anpr-tuner (revisar que el token de GitHub tenga acceso a ese repo)"
+  fi
+fi
+if [ -f "$TUNER_DIR/deploy/self-update.sh" ]; then
+  bash "$TUNER_DIR/deploy/self-update.sh" || log "AVISO: la actualizacion de anpr-tuner fallo (el afinador sigue con su version en disco)"
+fi
+
+# ------------------------------------------------------------------
 # 5. Reinicio (solo con update) + health de procesos (en CADA pasada)
 # ------------------------------------------------------------------
 # health = ambos servicios responden: API Flask :8080 y server web :3000
