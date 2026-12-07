@@ -646,6 +646,13 @@
           </div>
         </div>
 
+        <!-- 1b. Afinador de imagen (repo hermano anpr-tuner, panel en /admin/afinador/) -->
+        <div class="hsub" style="margin-top:22px">Afinador de imagen</div>
+        <button class="sec sm" id="btnOpenAnprTuner" type="button">Abrir afinador</button>
+        <div class="hint">Ajusta solo la imagen de las cámaras (exposición, infrarrojo, escena) según cómo
+          se leen las placas. Ahí se cargan la IP, el usuario y la contraseña de cada cámara y se enciende
+          el modo continuo. Usa la misma sesión de este editor. No toca la lista de placas ni el portón.</div>
+
         <!-- 2. Politicas: que se guarda en este equipo y por cuanto tiempo -->
         <div class="cond" style="margin-top:22px">
           <div class="hsub" style="margin-top:0">Qué se guarda en este equipo</div>
@@ -2821,6 +2828,9 @@
   $('btnAnprAdd').addEventListener('click', () => runAnprTest('ADD'));
   $('btnAnprDel').addEventListener('click', () => runAnprTest('DELETE'));
   $('f_apiBase').addEventListener('input', refreshAnprUrls);
+  $('btnOpenAnprTuner').addEventListener('click', () => {
+    window.open('/admin/afinador/', '_blank', 'noopener');
+  });
   $('btnCopyAnprUrl').addEventListener('click', async () => {
     const url = $('anprCamUrl').value;
     if (!url) return;
