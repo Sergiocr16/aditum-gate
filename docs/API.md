@@ -1337,8 +1337,10 @@ cualquier operación del API, incluida `/anpr-test`).
 
 1. *Zero Trust*: activarlo (plan Free) con un *team name*; el panel de los
    técnicos queda en `https://<team>.cloudflareaccess.com`. En *Settings →
-   Authentication* dejar habilitado *One-time PIN* (login con código por
-   correo).
+   Authentication → Login methods → Add new* agregar *One-time PIN* (login
+   con código por correo). **No viene activado**: sin él la única opción es
+   "Cloudflare" (la cuenta del dashboard) y cualquier correo que no esté en
+   la política ve "That account does not have access".
 2. *Política reutilizable* en *Zero Trust → Access controls → Policies*:
    nombre `aditum-gate-soporte`, acción *Allow*, sesión 8 h, *Include →
    Emails* = los correos de soporte. Quién entra por SSH/VNC se administra
