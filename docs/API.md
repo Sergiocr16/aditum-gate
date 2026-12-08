@@ -1352,11 +1352,24 @@ cualquier operación del API, incluida `/anpr-test`).
    esa API key (sin eco) y la guarda en `~/.config/aditum-gate/cloudflare.env`
    (`chmod 600`). Es lo **único** que hay que configurar: el dominio
    (`adtgt.com`), la política y la cuenta/zona tienen default o se deducen
-   del dominio, y no son secretos. **La API key nunca va al repo, a un chat
-   ni a un Pi**: controla túneles, DNS y Access de toda la flota. Los Pis
-   solo reciben el token de su propio túnel.
+   del dominio, y no son secretos. **La API key nunca se guarda en el repo,
+   en un chat ni en un Pi**: controla túneles, DNS y Access de toda la
+   flota. Los Pis solo guardan el token de su propio túnel (bootstrap puede
+   recibir la key para crear el túnel desde el Pi: la usa en memoria y la
+   descarta, ver abajo). Por eso conviene que la key tenga vencimiento y
+   rotarla (*Roll*) si se expone.
 
-**Enrolar un equipo** (nuevo o existente, con código viejo o nuevo):
+**Instalación nueva con `bootstrap.sh`** (todo desde el Pi): la tercera
+pregunta es la **API key de Cloudflare** (sin eco). Bootstrap baja el repo,
+corre `gate_tunnel.py create <deviceId> --port 80 --json` en el Pi con la
+key solo en el entorno de ese proceso (nunca a disco, al log ni a `ps`),
+instala `cloudflared` con el token resultante, descarta la key y muestra el
+**Entry Point** en el resumen final para registrarlo en Aditum. Si el túnel
+de ese deviceId ya existía, conserva sus URLs. También acepta el token de un
+túnel ya creado (o `ADITUM_TUNNEL_TOKEN=<token>` sin teclado); Enter lo
+omite y re-correr bootstrap con el túnel activo no pregunta.
+
+**Enrolar un equipo ya instalado** (migración, código viejo o nuevo):
 
 1. En la Mac del operador: `python3 scripts/gate_tunnel.py create GATE-CR-0034
    --port 80` (o `--port 8080` si el equipo tiene una instalación vieja).
@@ -1364,11 +1377,6 @@ cualquier operación del API, incluida `/anpr-test`).
    Point) y una línea.
 2. En el Pi (Raspberry Pi Connect): pegar esa línea. Instala `cloudflared`
    (`.deb` según la arquitectura, 32 o 64 bits) y lo deja como servicio.
-   En una instalación con `bootstrap.sh` no hace falta la línea aparte:
-   si el equipo no tiene túnel, bootstrap **pide el token** (acepta el token
-   solo o la línea completa; Enter lo omite). Sin teclado:
-   `ADITUM_TUNNEL_TOKEN=<token>`. Re-correr bootstrap en un equipo con el
-   túnel activo no pregunta ni lo toca.
 3. Verificar `https://<url del equipo>/status` y cambiar el Entry
    Point en Aditum. Rollback: volver a poner la URL de remoteiot mientras
    ambos túneles convivan.

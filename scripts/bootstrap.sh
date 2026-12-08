@@ -17,8 +17,10 @@
 #   ADITUM_USER=pi                     usuario de la instalacion vieja
 #   ADITUM_BRANCH=production           branch a trackear
 #   ADITUM_GH_TOKEN=...                token de lectura del repo (privado)
-#   ADITUM_TUNNEL_TOKEN=...            token del tunel Cloudflare del equipo
-#                                      (scripts/gate_tunnel.py create)
+#   ADITUM_TUNNEL_TOKEN=...            token de un tunel Cloudflare ya creado
+#                                      (scripts/gate_tunnel.py create); sin
+#                                      el, bootstrap pide la API key y crea
+#                                      el tunel desde el Pi (no la guarda)
 #   ADITUM_RECONFIGURE=1               regenerar la config aunque ya exista
 #   ADITUM_DEVICE_ID / ADITUM_PLACE_NAME  responden las 2 preguntas de config
 #   ADITUM_FULL_WIZARD=1               wizard completo (tipo, lectores, GPIO...)
@@ -323,7 +325,7 @@ install_variant_extras() {
 
 # Preguntas de la instalacion, TODAS al principio para que el resto corra
 # desatendido: nombre del dispositivo y del condominio (solo si hay que crear
-# config) y el token del tunel (install_tunnel). Lo demas sale de
+# config) y la API key de Cloudflare (ask_tunnel). Lo demas sale de
 # config-default.json y llega despues desde Aditum o /admin (configure.py,
 # modo rapido). ADITUM_FULL_WIZARD=1 vuelve al wizard completo.
 needs_new_config() {
@@ -359,48 +361,100 @@ ask_setup() {
   export ADITUM_DEVICE_ID="$id" ADITUM_PLACE_NAME="$place"
 }
 
-# Tunel Cloudflare (acceso remoto / Entry Point). El token es el del tunel
-# de ESTE equipo (lo imprime `scripts/gate_tunnel.py create` en la Mac del
-# operador), NO la API key de Cloudflare, que nunca llega al Pi.
-#   - ADITUM_TUNNEL_TOKEN=<token>: se instala/reemplaza sin preguntar.
-#   - Sin variable y con tunel ya activo: no se toca (re-correr bootstrap
-#     en un equipo enrolado no debe preguntar ni cortar el acceso).
-#   - Sin variable, sin tunel y con terminal: se pide (Enter = omitir).
-# Va temprano en main(): si un paso posterior falla, el equipo ya es
-# alcanzable para repararlo. El token NO se loguea (queda en la unit
-# systemd que escribe cloudflared).
-ask_tunnel_token() {
+# Tunel Cloudflare (acceso remoto / Entry Point de Aditum). La 3a pregunta
+# acepta dos cosas:
+#   - La API key de Cloudflare: el tunel se crea DESDE ESTE PI con
+#     scripts/gate_tunnel.py (despues de bajar el repo) y la key se descarta:
+#     vive solo en una variable NO exportada de este proceso y en el entorno
+#     de gate_tunnel.py; nunca va a disco, al log ni a la linea de comandos
+#     (`ps`). Es la llave de toda la flota: no la guardes en ningun Pi.
+#   - El token de un tunel ya creado (gate_tunnel.py create en la Mac del
+#     operador, o ADITUM_TUNNEL_TOKEN): se instala de una.
+# Sin respuesta y con el tunel ya activo no se toca (re-correr bootstrap en un
+# equipo enrolado no debe preguntar ni cortar el acceso). El token del tunel
+# tampoco se loguea (queda en la unit systemd que escribe cloudflared).
+TUNNEL_TOKEN=""
+CF_API_KEY=""
+ENTRY_POINT=""
+
+ask_tunnel_secret() {
   [ "${ADITUM_NONINTERACTIVE:-0}" = 1 ] && return 0
   { : < /dev/tty; } 2>/dev/null || return 0
-  local token
+  local secret
   {
     echo
     echo "Tunel Cloudflare (acceso remoto / Entry Point de Aditum)."
-    echo "Pegar el token del tunel de este equipo, o la linea completa que"
-    echo "imprime en la Mac del operador:"
-    echo "  python3 scripts/gate_tunnel.py create ${ADITUM_DEVICE_ID:-<deviceId>}"
-    printf "Token (no se muestra al escribir, Enter para omitir): "
+    echo "Pegar la API key de Cloudflare: se usa solo para crear el tunel de"
+    echo "este equipo y se descarta (no se guarda en el Pi). Tambien acepta el"
+    echo "token de un tunel ya creado con scripts/gate_tunnel.py."
+    printf "API key (no se muestra al escribir, Enter para omitir): "
   } > /dev/tty
-  IFS= read -rs token < /dev/tty || token=""
+  IFS= read -rs secret < /dev/tty || secret=""
   echo > /dev/tty
-  # Si pegaron la linea entera, el token es la ultima palabra
-  token="${token##* }"
-  printf '%s' "$token"
+  printf '%s' "$secret"
 }
 
-install_tunnel() {
-  local token="${ADITUM_TUNNEL_TOKEN:-}"
-  if [ -z "$token" ]; then
+ask_tunnel() {
+  local secret="${ADITUM_TUNNEL_TOKEN:-}"
+  if [ -z "$secret" ]; then
     if systemctl is-active --quiet cloudflared 2>/dev/null; then
       log "Tunel Cloudflare ya activo (ADITUM_TUNNEL_TOKEN=<token> para reemplazarlo)"
       return 0
     fi
-    token="$(ask_tunnel_token)"
-    if [ -z "$token" ]; then
+    secret="$(ask_tunnel_secret)"
+    if [ -z "$secret" ]; then
       warn "Sin tunel Cloudflare: el equipo no sera alcanzable desde Aditum hasta enrolarlo"
       return 0
     fi
   fi
+  # Si pegaron la linea entera de gate_tunnel.py, el token es la ultima palabra
+  secret="${secret##* }"
+  case "$secret" in
+    eyJ*)  # token de tunel (JSON en base64): instalarlo ya, antes que nada
+      TUNNEL_TOKEN="$secret"
+      install_cloudflared
+      ;;
+    *)
+      if printf '%s' "$secret" | grep -Eq '^[A-Za-z0-9_-]{30,}$'; then
+        CF_API_KEY="$secret"
+        log "API key recibida: el tunel se crea al bajar el repo (no se guarda)"
+      else
+        warn "Eso no parece una API key ni un token de Cloudflare: se omite el tunel"
+      fi
+      ;;
+  esac
+}
+
+# Crea el tunel con la API key (va despues de sync_repo: usa
+# scripts/gate_tunnel.py). Puerto 80: esta instalacion deja nginx en :80.
+enroll_tunnel() {
+  [ -n "$CF_API_KEY" ] || return 0
+  local id out
+  id="${ADITUM_DEVICE_ID:-}"
+  [ -n "$id" ] || id="$(tr -d '[:space:]' < "$REPO_DIR/device-id.txt" 2>/dev/null || true)"
+  if [ -z "$id" ]; then
+    CF_API_KEY=""
+    warn "Sin deviceId: no se puede crear el tunel (gate_tunnel.py create desde la Mac)"
+    return 0
+  fi
+  log "Creando el tunel Cloudflare de $id"
+  # stdin cerrado: gate_tunnel.py nunca pide ni guarda la key en el Pi
+  if out="$(CLOUDFLARE_API_TOKEN="$CF_API_KEY" python3 "$REPO_DIR/scripts/gate_tunnel.py" \
+              create "$id" --port 80 --json </dev/null)"; then
+    TUNNEL_TOKEN="$(printf '%s' "$out" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')"
+    ENTRY_POINT="$(printf '%s' "$out" | python3 -c 'import json,sys;print(json.load(sys.stdin)["entryPoint"])')"
+  else
+    warn "No se pudo crear el tunel (API key vencida o sin permisos?): sin acceso remoto por ahora"
+  fi
+  CF_API_KEY=""
+  out=""
+  [ -n "$TUNNEL_TOKEN" ] && install_cloudflared
+  return 0
+}
+
+install_cloudflared() {
+  local token="$TUNNEL_TOKEN"
+  TUNNEL_TOKEN=""
   if ! printf '%s' "$token" | grep -Eq '^[A-Za-z0-9_=+/.-]{40,}$'; then
     warn "Eso no parece un token de tunel Cloudflare: se omite el tunel"
     return 0
@@ -499,16 +553,19 @@ verify_and_summarize() {
   echo "============================================================"
   echo " Instalacion terminada"
   echo "   Dispositivo : $device_id"
+  [ -n "$ENTRY_POINT" ] && echo "   Entry Point : $ENTRY_POINT"
   echo "   Health :8080: $health"
   [ "$has_screen" = 1 ] && echo "   Pantalla    : http://localhost:3000 (verificar por VNC)"
   [ -d "$BACKUP_DIR" ] && echo "   Respaldo    : $BACKUP_DIR"
   echo
   echo " Pendientes:"
   echo "   - Provisionar token si falta: PUT /token o device-token.txt (ver docs/API.md)"
-  if systemctl is-active --quiet cloudflared 2>/dev/null; then
+  if [ -n "$ENTRY_POINT" ]; then
+    echo "   - Registrar en Aditum el Entry Point: $ENTRY_POINT"
+  elif systemctl is-active --quiet cloudflared 2>/dev/null; then
     echo "   - Registrar el Entry Point en Aditum: la URL que imprimio gate_tunnel.py create (o 'gate_tunnel.py list')"
   else
-    echo "   - Tunel Cloudflare: scripts/gate_tunnel.py create <deviceId> y pegar la linea aca"
+    echo "   - Tunel Cloudflare: re-correr bootstrap con la API key, o gate_tunnel.py create <deviceId> en la Mac"
   fi
   echo "   - Editor local de config: http://localhost:8080/admin"
   echo "============================================================"
@@ -522,11 +579,12 @@ verify_and_summarize() {
 main() {
   preflight
   ask_setup
-  install_tunnel
+  ask_tunnel
   backup_and_harvest
   teardown_legacy
   install_base_packages
   sync_repo
+  enroll_tunnel
   install_node_pm2
   setup_venv
   setup_web_deps

@@ -117,7 +117,9 @@ momento. Los dos procesos propios:
   sin publicar) + URLs de soporte SSH (:22) y VNC (:5900) **siempre detrás
   de Cloudflare Access** (la app se crea antes que la regla del túnel; nunca
   publicar SSH/VNC sin ella) e imprime la línea que se pega en el Pi.
-  En el Pi solo vive el servicio `cloudflared` con el token de su túnel.
+  En el Pi solo vive el servicio `cloudflared` con el token de su túnel;
+  bootstrap puede recibir la API key para crear el túnel desde el Pi, pero
+  la usa solo en memoria (`enroll_tunnel`) y nunca la guarda.
 
 ## Reglas del proyecto
 
@@ -180,7 +182,9 @@ actualizar también `config-default.json`, los `examples/` y, si aplica,
   idempotente y retroactivo: respalda y desmonta instalaciones viejas, deja
   Node 20 system-wide, venv `.venv/` (PM2 apunta a `.venv/bin/python3` — no
   cambiar a python3 de sistema), PM2 root y el timer de auto-update. Pregunta
-  **solo** deviceId, condominio y token del túnel, todo al principio; la
+  **solo** deviceId, condominio y API key de Cloudflare (crea el túnel desde
+  el Pi en memoria y la descarta: nunca a disco ni al log; también acepta el
+  token de un túnel ya creado), todo al principio; la
   config rápida sale de `config-default.json` y el resto llega desde Aditum
   o `/admin` (no volver a agregar preguntas: atrasan cada instalación). El
   wizard completo (`configure.py --full`, `ADITUM_FULL_WIZARD=1`) usa las

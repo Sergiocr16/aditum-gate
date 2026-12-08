@@ -190,6 +190,24 @@ class EnsureTunnelTest(unittest.TestCase):
         self.assertIn("ssh", hosts)
 
 
+class CreateJsonTest(unittest.TestCase):
+    def test_json_para_bootstrap(self):
+        # bootstrap.sh crea el tunel desde el Pi y captura solo stdout
+        import io
+        import json
+        cf = _FakeCloudflare()
+        args = SimpleNamespace(device_id="gate-cr-0034", port=80,
+                               new_hostname=False, json=True)
+        out = io.StringIO()
+        with mock.patch("sys.stderr"), mock.patch("sys.stdout", out):
+            gate_tunnel.cmd_create(cf, args)
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["deviceId"], "GATE-CR-0034")
+        self.assertEqual(data["token"], "tok-id-0")
+        self.assertRegex(data["entryPoint"], r"^https://[a-z][a-z0-9]{11}\.ejemplo\.com$")
+        self.assertEqual(set(data), {"deviceId", "entryPoint", "ssh", "vnc", "token"})
+
+
 class TunnelHealthTest(unittest.TestCase):
     def _status(self, unit=True, state="active", ready=None):
         run = mock.Mock(return_value=SimpleNamespace(stdout=state + "\n"))

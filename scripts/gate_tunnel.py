@@ -259,6 +259,8 @@ class Cloudflare:
                 payload = json.loads(e.read() or b"{}")
             except ValueError:
                 raise CloudflareError("%s %s -> HTTP %s" % (method, path, e.code))
+        except (urllib.error.URLError, OSError) as e:
+            raise CloudflareError("sin conexion con la API de Cloudflare: %s" % e)
         if not payload.get("success", False):
             errors = "; ".join("%s %s" % (x.get("code"), x.get("message"))
                                for x in payload.get("errors", []))
@@ -481,6 +483,15 @@ def cmd_create(cf, args):
     hosts, token = ensure_tunnel(cf, args.device_id, args.port, args.new_hostname)
     say("\nEntry Point: https://%s\n" % hosts["api"])
     say(support_text(args.device_id, hosts))
+    if args.json:
+        # Para bootstrap.sh (creacion desde el propio Pi): el token va solo
+        # a stdout, que bootstrap captura sin pasarlo por su log
+        print(json.dumps({"deviceId": args.device_id.upper(),
+                          "entryPoint": "https://" + hosts["api"],
+                          "ssh": "https://" + hosts["ssh"],
+                          "vnc": "https://" + hosts["vnc"],
+                          "token": token}))
+        return
     say("\nPegar en el Pi (Pi Connect, o terminal por VNC):\n")
     print(install_command(token))
 
@@ -590,6 +601,8 @@ def main(argv=None):
     p.add_argument("--port", type=int, choices=ALLOWED_PORTS, default=80)
     p.add_argument("--new-hostname", action="store_true",
                    help="generar otras URLs (se filtraron); borra las viejas")
+    p.add_argument("--json", action="store_true",
+                   help="salida JSON con el token (la usa bootstrap.sh)")
     p.set_defaults(func=cmd_create)
 
     p = sub.add_parser("command", help="reimprimir la linea de instalacion")

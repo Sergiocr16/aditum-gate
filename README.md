@@ -205,8 +205,10 @@ El instalador (`scripts/bootstrap.sh`) hace todo y es **idempotente**
    cambian).
 4. **Configura** sin trabar la instalación: al **principio** pregunta solo
    tres cosas — nombre del dispositivo (`deviceId`), nombre del condominio y
-   el token del túnel Cloudflare (lo imprime `gate_tunnel.py create` en la
-   Mac del operador; Enter lo omite) — y el resto corre desatendido. La
+   la API key de Cloudflare (crea el túnel del equipo desde el Pi, muestra
+   el Entry Point al final y **no la guarda**; también acepta el token de un
+   túnel ya creado con `gate_tunnel.py`; Enter lo omite) — y el resto corre
+   desatendido. La
    config parte de `config-default.json` (portones estándar, sin lectores ni
    pantalla) con el polling de config activo cada 40 s: el tipo de equipo,
    lectores y pantalla llegan desde Aditum o se ajustan en `/admin`. Una
