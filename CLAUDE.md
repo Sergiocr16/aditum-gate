@@ -105,8 +105,21 @@ momento. Los dos procesos propios:
   están gitignoreadas y NUNCA van en HTML/JS.
 - El contrato del API vive en `docs/API.md` — **todo endpoint nuevo o cambio
   de shape se documenta ahí** (es lo que implementa el equipo de aditum-jh).
-- No agregar bypass por IP loopback: el túnel remoteiot entrega las requests
-  remotas como 127.0.0.1, un bypass local abriría el API al túnel entero.
+- No agregar bypass por IP loopback: los túneles (Cloudflare, remoteiot)
+  entregan las requests remotas como 127.0.0.1, un bypass local abriría el
+  API al túnel entero. Por lo mismo el filtro de IP de `/anpr-event`
+  rechaza loopback.
+- **Acceso remoto = túnel Cloudflare por equipo** (reemplaza a remoteiot):
+  `scripts/gate_tunnel.py` (Mac del operador, API key de Cloudflare fuera
+  del repo) crea túnel (nombre = deviceId, marcado con metadata `fleet: aditum-gate`; solo visible en la
+  cuenta) + URL **aleatoria** `<12 chars>.<dominio>` (no derivarla del
+  deviceId: sería adivinable) + reglas (destino :80 o :8080, `/anpr-event`
+  sin publicar) + URLs de soporte SSH (:22) y VNC (:5900) **siempre detrás
+  de Cloudflare Access** (la app se crea antes que la regla del túnel; nunca
+  publicar SSH/VNC sin ella) e imprime la línea que se pega en el Pi.
+  En el Pi solo vive el servicio `cloudflared` con el token de su túnel;
+  bootstrap puede recibir la API key para crear el túnel desde el Pi, pero
+  la usa solo en memoria (`enroll_tunnel`) y nunca la guarda.
 
 ## Reglas del proyecto
 
@@ -168,8 +181,14 @@ actualizar también `config-default.json`, los `examples/` y, si aplica,
 - **Instalación = `scripts/bootstrap.sh`** (one-liner curl | sudo bash),
   idempotente y retroactivo: respalda y desmonta instalaciones viejas, deja
   Node 20 system-wide, venv `.venv/` (PM2 apunta a `.venv/bin/python3` — no
-  cambiar a python3 de sistema), PM2 root y el timer de auto-update. El wizard
-  `scripts/configure.py` genera la config desde las plantillas de `examples/`.
+  cambiar a python3 de sistema), PM2 root y el timer de auto-update. Pregunta
+  **solo** deviceId, condominio y API key de Cloudflare (crea el túnel desde
+  el Pi en memoria y la descarta: nunca a disco ni al log; también acepta el
+  token de un túnel ya creado), todo al principio; la
+  config rápida sale de `config-default.json` y el resto llega desde Aditum
+  o `/admin` (no volver a agregar preguntas: atrasan cada instalación). El
+  wizard completo (`configure.py --full`, `ADITUM_FULL_WIZARD=1`) usa las
+  plantillas de `examples/`.
 - **Pull-based**: cada Pi corre `scripts/self-update.sh` via systemd timer
   cada 15 min, trackeando el branch **`production`** (pin por Pi con
   `ADITUM_BRANCH` en `/etc/default/aditum-gate`; flock compartido con

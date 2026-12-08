@@ -252,6 +252,45 @@ if [ "$HAS_SCREEN" = 1 ]; then
 fi
 
 # ------------------------------------------------------------------
+section "Acceso remoto (tunel Cloudflare)"
+# ------------------------------------------------------------------
+# Mismo criterio que la vista de Salud (health._tunnel_status): unit
+# systemd + /ready de las metricas (primer puerto libre de 20241-20245).
+if [ -f /etc/systemd/system/cloudflared.service ]; then
+  echo "  info  $(cloudflared --version 2>/dev/null | head -1)"
+  if systemctl is-active --quiet cloudflared; then
+    ok "servicio cloudflared activo"
+    ready=""
+    for p in 20241 20242 20243 20244 20245; do
+      ready="$(curl -s --max-time 2 "http://127.0.0.1:$p/ready" 2>/dev/null \
+        | grep -o '"readyConnections":[0-9]*' | cut -d: -f2)"
+      [ -n "$ready" ] && break
+    done
+    if [ -z "$ready" ]; then
+      warn "sin metricas de cloudflared (no se pudo confirmar la conexion)"
+    elif [ "$ready" -gt 0 ]; then
+      ok "tunel conectado a Cloudflare ($ready conexiones)"
+    else
+      bad "tunel sin conexion con Cloudflare (journalctl -u cloudflared)"
+    fi
+  else
+    bad "servicio cloudflared instalado pero detenido (journalctl -u cloudflared)"
+  fi
+else
+  warn "sin tunel Cloudflare (gate_tunnel.py create <deviceId> en la Mac del operador)"
+fi
+# Soporte por el tunel (gate_tunnel.py support): solo llega a lo que escucha
+# en el Pi. No se habilitan solos: SSH con la clave por defecto en la LAN del
+# condominio seria un riesgo; activarlos es decision del tecnico.
+listening="$(ss -ltnH 2>/dev/null | awk '{print $4}')"
+echo "$listening" | grep -Eq '(^|:)22$' \
+  && ok "SSH escucha en :22 (soporte por el tunel)" \
+  || warn "SSH no escucha en :22: sin terminal por el tunel (sudo raspi-config > Interface > SSH)"
+echo "$listening" | grep -Eq '(^|:)5900$' \
+  && ok "VNC escucha en :5900 (soporte por el tunel)" \
+  || warn "VNC no escucha en :5900: sin escritorio por el tunel (sudo raspi-config > Interface > VNC)"
+
+# ------------------------------------------------------------------
 echo
 echo "Resultado: $PASS OK, $WARN WARN, $FAIL FAIL"
 [ "$FAIL" -eq 0 ] && echo "El equipo esta sano." || echo "Hay problemas: correr sudo bash scripts/bootstrap.sh suele arreglarlos."

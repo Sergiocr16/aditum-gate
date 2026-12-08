@@ -6,8 +6,12 @@ Genera config-runtime.json (validado contra config.schema.json) +
 device-id.txt (+ device-token.txt opcional) partiendo de las plantillas de
 examples/. Lo invoca scripts/bootstrap.sh, pero puede correrse a mano:
 
-  .venv/bin/python3 scripts/configure.py                    # interactivo
-  .venv/bin/python3 scripts/configure.py --hints DIR        # con defaults
+  .venv/bin/python3 scripts/configure.py                    # rapido: solo
+                                                            # deviceId y
+                                                            # condominio
+  .venv/bin/python3 scripts/configure.py --full             # wizard completo
+  .venv/bin/python3 scripts/configure.py --hints DIR        # wizard completo
+                                                            # con defaults
                                                             # cosechados de la
                                                             # instalacion vieja
   .venv/bin/python3 scripts/configure.py --from-file c.json # config preparada
@@ -18,6 +22,13 @@ ADITUM_PLACE_NAME, ADITUM_SCANNER_TYPE (hid|opencv|hikvision|none),
 ADITUM_API (app|caseta), ADITUM_HAS_SCREEN (1|0), ADITUM_DOOR_TYPE (ENTRY|EXIT),
 ADITUM_LOGO_URL, ADITUM_SCANNERS (JSON array), ADITUM_WATCHDOG (1|0),
 ADITUM_NEOPIXEL (1|0), ADITUM_TOKEN.
+
+Modo rapido (default de bootstrap): pregunta solo deviceId y condominio (o
+los toma de ADITUM_DEVICE_ID / ADITUM_PLACE_NAME) y parte de
+config-default.json: portones estandar, sin lectores ni pantalla, y el
+polling de config activo cada 40 s (la politica del editor /admin). El tipo
+de equipo, lectores, pantalla, etc. llegan despues desde Aditum (push o ese
+mismo polling) o se ajustan en /admin — instalar no debe trabarse en eso.
 """
 import argparse
 import json
@@ -30,6 +41,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_FILE = REPO_ROOT / "config.schema.json"
 RUNTIME_FILE = REPO_ROOT / "config-runtime.json"
+DEFAULT_FILE = REPO_ROOT / "config-default.json"
+# Misma politica que el editor /admin (cfg.polling al guardar)
+QUICK_POLLING = {"enabled": True, "intervalSeconds": 40}
 DEVICE_ID_FILE = REPO_ROOT / "device-id.txt"
 DEVICE_TOKEN_FILE = REPO_ROOT / "device-token.txt"
 
@@ -325,6 +339,32 @@ def wizard(hints_dir=None):
     return config, device_id, token
 
 
+def quick_config(device_id, place_name):
+    """Config minima para instalar sin preguntas: config-default.json con
+    identidad, watchdog de red (default historico del wizard) y polling."""
+    with open(DEFAULT_FILE) as f:
+        config = json.load(f)
+    config["deviceId"] = device_id
+    config["placeName"] = place_name
+    config["configRevision"] = 1
+    config["gpio"].setdefault("watchdog", {})["enabled"] = True
+    config["polling"] = dict(QUICK_POLLING)
+    return config
+
+
+def quick():
+    env = os.environ.get
+    device_id = (env("ADITUM_DEVICE_ID") or "").strip()
+    place_name = (env("ADITUM_PLACE_NAME") or "").strip()
+    if not device_id or not place_name:
+        print("\n=== Aditum Gate: configuracion del dispositivo ===")
+    if not device_id:
+        device_id = ask_required("Nombre del dispositivo (deviceId, ej. GATE-CR-0034)")
+    if not place_name:
+        place_name = ask_required("Nombre del condominio")
+    return quick_config(device_id, place_name), device_id, env("ADITUM_TOKEN", "")
+
+
 # ------------------------------------------------------------------
 # Validacion y escritura
 # ------------------------------------------------------------------
@@ -402,6 +442,8 @@ def main():
     parser.add_argument("--token", help="token del dispositivo (opcional)")
     parser.add_argument("--non-interactive", action="store_true",
                         help="construir la config desde variables ADITUM_*")
+    parser.add_argument("--full", action="store_true",
+                        help="wizard completo (tipo, lectores, pantalla, GPIO...)")
     args = parser.parse_args()
 
     if args.from_file:
@@ -414,6 +456,8 @@ def main():
         token = args.token or os.environ.get("ADITUM_TOKEN", "")
     elif args.non_interactive:
         config, device_id, token = from_env()
+    elif not (args.full or args.hints):
+        config, device_id, token = quick()
     else:
         while True:
             config, device_id, token = wizard(args.hints)
