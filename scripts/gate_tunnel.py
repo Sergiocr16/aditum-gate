@@ -24,24 +24,25 @@ Tres URLs por equipo, todas ALEATORIAS (`<12 caracteres>.<dominio>`):
   vnc  escritorio -> 127.0.0.1:5900  } por correo con la politica de soporte
 No se derivan del deviceId: no se puede adivinar la de un equipo a partir de
 otro. El deviceId solo aparece donde no es publico (nombre del tunel
-`aditum-gate-<deviceid>`, comentario DNS, nombre de la app de Access). El
+`GATE-CR-0034`, comentarios DNS y apps de Access `GATE-CR-0034 · API|SSH|VNC`). El
 certificado comodin de Cloudflare evita ademas que cada subdominio aparezca
 en los logs publicos de Certificate Transparency. La URL es una capa extra;
 las credenciales siguen siendo el token del dispositivo (api) y Access (ssh,
 vnc). SSH y VNC NUNCA se publican sin su app de Access: se crean antes que
 las reglas del tunel.
 
-Credenciales por env vars o en ~/.config/aditum-gate/cloudflare.env
-(KEY=valor por linea, chmod 600; plantilla en scripts/gate_tunnel.env.example):
+Lo unico secreto es la API key: env var o ~/.config/aditum-gate/cloudflare.env
+(KEY=valor por linea, chmod 600). Si falta, el script la pide una vez y la
+guarda ahi. Todo lo demas tiene default y no es secreto:
   CLOUDFLARE_API_TOKEN   permisos: Account > Cloudflare Tunnel: Edit,
                          Account > Access: Apps and Policies: Edit,
                          Zone > DNS: Edit y Zone > Zone: Read sobre el dominio
-  CLOUDFLARE_ACCOUNT_ID
-  GATE_TUNNEL_DOMAIN     dominio de las URLs
+  GATE_TUNNEL_DOMAIN     dominio de las URLs (default adtgt.com)
   GATE_ACCESS_POLICY     politica reutilizable de Access que define quien
                          entra por SSH/VNC (default "aditum-gate-soporte";
                          se crea una vez en el panel: Allow + correos)
-  CLOUDFLARE_ZONE_ID     opcional: si falta se busca por GATE_TUNNEL_DOMAIN
+  CLOUDFLARE_ACCOUNT_ID  opcionales: si faltan salen de la zona del dominio
+  CLOUDFLARE_ZONE_ID
 
 La salida de `create`/`command` incluye el token del tunel: es una credencial
 (quien la tenga puede suplantar al equipo). No pegarla en tickets ni chats.
@@ -61,10 +62,13 @@ from pathlib import Path
 
 API = "https://api.cloudflare.com/client/v4"
 ENV_FILE = Path.home() / ".config" / "aditum-gate" / "cloudflare.env"
-TUNNEL_PREFIX = "aditum-gate-"
+# Marca interna de los tuneles de la flota (metadata del tunel, no visible
+# fuera de la cuenta): asi el nombre queda limpio, solo el deviceId
+FLEET_METADATA = {"fleet": "aditum-gate"}
 ALLOWED_PORTS = (80, 8080)
 DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{1,40}$")
 DEFAULT_POLICY = "aditum-gate-soporte"
+DEFAULT_DOMAIN = "adtgt.com"   # dominio de la flota (publico, no es secreto)
 ROLES = ("api", "ssh", "vnc")
 SSH_SERVICE = "ssh://127.0.0.1:22"
 VNC_SERVICE = "tcp://127.0.0.1:5900"
@@ -96,7 +100,8 @@ def normalize_device_id(device_id):
 
 
 def tunnel_name(device_id):
-    return TUNNEL_PREFIX + normalize_device_id(device_id)
+    # En Cloudflare el tunel se llama igual que el equipo: GATE-CR-0034
+    return normalize_device_id(device_id).upper()
 
 
 def random_hostname(domain):
@@ -150,14 +155,14 @@ def ingress_port(ingress):
     return None
 
 
-def dns_comment(device_id, role):
-    # Solo visible dentro de la cuenta de Cloudflare
-    return "aditum-gate %s %s (scripts/gate_tunnel.py)" % (device_id.upper(), role)
-
-
-def access_app_name(device_id, role):
-    # Lo que ve el tecnico en el App Launcher de Access
+def resource_label(device_id, role):
+    """Nombre de cada pieza en Cloudflare: `GATE-CR-0034 · API|SSH|VNC`
+    (comentario del DNS y app de Access; solo visible dentro de la cuenta)."""
     return "%s · %s" % (device_id.upper(), role.upper())
+
+
+dns_comment = resource_label
+access_app_name = resource_label   # lo que ve el tecnico en el App Launcher
 
 
 def install_command(token):
@@ -206,17 +211,32 @@ def load_env():
             if key.startswith("export "):
                 key = key[len("export "):].strip()
             os.environ.setdefault(key, value.strip().strip('"').strip("'"))
-    missing = [k for k in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
-                           "GATE_TUNNEL_DOMAIN") if not os.environ.get(k)]
-    if missing:
-        sys.exit("Faltan %s (env vars o %s)" % (", ".join(missing), ENV_FILE))
+    if not os.environ.get("CLOUDFLARE_API_TOKEN"):
+        os.environ["CLOUDFLARE_API_TOKEN"] = ask_api_token()
+
+
+def ask_api_token():
+    """Pide la API key una vez y la guarda en ENV_FILE (600), sin eco."""
+    if not sys.stdin.isatty():
+        sys.exit("Falta CLOUDFLARE_API_TOKEN (env var o %s)" % ENV_FILE)
+    import getpass
+    token = getpass.getpass("API key de Cloudflare (no se muestra): ").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,}", token):
+        sys.exit("API key invalida")
+    ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(ENV_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a") as fh:
+        fh.write("CLOUDFLARE_API_TOKEN=%s\n" % token)
+    os.chmod(ENV_FILE, 0o600)
+    print("Guardada en %s" % ENV_FILE, file=sys.stderr)
+    return token
 
 
 class Cloudflare:
     def __init__(self, token, account_id, domain, zone_id=None,
                  policy_name=DEFAULT_POLICY):
         self.token = token
-        self.account_id = account_id
+        self._account_id = account_id
         self.domain = domain.strip(".").lower()
         self.policy_name = policy_name
         self._zone_id = zone_id
@@ -256,14 +276,24 @@ class Cloudflare:
             page += 1
 
     # -- zona / DNS --
+    def _lookup_zone(self):
+        zones = self.call("GET", "/zones", query={"name": self.domain})
+        if not zones:
+            raise CloudflareError("la API key no ve la zona %s" % self.domain)
+        self._zone_id = self._zone_id or zones[0]["id"]
+        self._account_id = self._account_id or zones[0]["account"]["id"]
+
     def zone_id(self):
         if not self._zone_id:
-            zones = self.call("GET", "/zones", query={"name": self.domain})
-            if not zones:
-                raise CloudflareError("la zona %s no esta en esta cuenta"
-                                      % self.domain)
-            self._zone_id = zones[0]["id"]
+            self._lookup_zone()
         return self._zone_id
+
+    @property
+    def account_id(self):
+        # La cuenta es la duena de la zona: no hace falta configurarla
+        if not self._account_id:
+            self._lookup_zone()
+        return self._account_id
 
     def find_record(self, hostname):
         rows = self.call("GET", "/zones/%s/dns_records" % self.zone_id(),
@@ -368,11 +398,13 @@ class Cloudflare:
 
     def list_tunnels(self):
         rows = self.paginate(self.acct(), {"is_deleted": "false"})
-        return [t for t in rows if t["name"].startswith(TUNNEL_PREFIX)]
+        return [t for t in rows
+                if (t.get("metadata") or {}).get("fleet") == FLEET_METADATA["fleet"]]
 
     def create_tunnel(self, name):
         return self.call("POST", self.acct(),
-                         {"name": name, "config_src": "cloudflare"})
+                         {"name": name, "config_src": "cloudflare",
+                          "metadata": FLEET_METADATA})
 
     def tunnel_token(self, tunnel_id):
         return self.call("GET", self.acct("/%s/token" % tunnel_id))
@@ -482,7 +514,7 @@ def cmd_list(cf, args):
         ingress = cf.get_ingress(t["id"])
         host = hosts_from_ingress(ingress).get("api")
         print("%-20s %-10s %-5d %-6s %s" % (
-            t["name"][len(TUNNEL_PREFIX):].upper(), t.get("status", "?"),
+            t["name"], t.get("status", "?"),
             len(t.get("connections") or []), ingress_port(ingress) or "",
             "https://" + host if host else "(sin URL)"))
     print("\n%d tuneles" % len(rows))
@@ -591,8 +623,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     load_env()
     cf = Cloudflare(os.environ["CLOUDFLARE_API_TOKEN"],
-                    os.environ["CLOUDFLARE_ACCOUNT_ID"],
-                    os.environ["GATE_TUNNEL_DOMAIN"],
+                    os.environ.get("CLOUDFLARE_ACCOUNT_ID"),
+                    os.environ.get("GATE_TUNNEL_DOMAIN") or DEFAULT_DOMAIN,
                     os.environ.get("CLOUDFLARE_ZONE_ID"),
                     os.environ.get("GATE_ACCESS_POLICY") or DEFAULT_POLICY)
     try:

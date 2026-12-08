@@ -111,7 +111,7 @@ momento. Los dos procesos propios:
   rechaza loopback.
 - **Acceso remoto = túnel Cloudflare por equipo** (reemplaza a remoteiot):
   `scripts/gate_tunnel.py` (Mac del operador, API key de Cloudflare fuera
-  del repo) crea túnel (`aditum-gate-<deviceid>`, nombre solo visible en la
+  del repo) crea túnel (nombre = deviceId, marcado con metadata `fleet: aditum-gate`; solo visible en la
   cuenta) + URL **aleatoria** `<12 chars>.<dominio>` (no derivarla del
   deviceId: sería adivinable) + reglas (destino :80 o :8080, `/anpr-event`
   sin publicar) + URLs de soporte SSH (:22) y VNC (:5900) **siempre detrás

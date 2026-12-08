@@ -30,9 +30,9 @@ class GateTunnelTest(unittest.TestCase):
 
     def test_device_id_solo_en_lo_privado(self):
         # Nombre del tunel, comentario DNS y app de Access: solo en la cuenta
-        self.assertEqual(gate_tunnel.tunnel_name("GATE-CR-0034"),
-                         "aditum-gate-gate-cr-0034")
-        self.assertIn("GATE-CR-0034", gate_tunnel.dns_comment("gate-cr-0034", "ssh"))
+        self.assertEqual(gate_tunnel.tunnel_name("gate-cr-0034"), "GATE-CR-0034")
+        self.assertEqual(gate_tunnel.dns_comment("gate-cr-0034", "api"),
+                         "GATE-CR-0034 · API")
         self.assertEqual(gate_tunnel.access_app_name("gate-cr-0034", "vnc"),
                          "GATE-CR-0034 · VNC")
 
@@ -79,6 +79,15 @@ class GateTunnelTest(unittest.TestCase):
         self.assertTrue(cmd.endswith("sudo cloudflared service install eyJhIjoiYiJ9"))
         with self.assertRaises(ValueError):
             gate_tunnel.install_command("abc; rm -rf /")
+
+    def test_solo_la_api_key_cuenta_y_zona_salen_del_dominio(self):
+        cf = gate_tunnel.Cloudflare("token", None, "Ejemplo.com.")
+        zones = [{"id": "zona-1", "account": {"id": "cuenta-1"}}]
+        with mock.patch.object(cf, "call", return_value=zones) as call:
+            self.assertEqual(cf.account_id, "cuenta-1")
+            self.assertEqual(cf.zone_id(), "zona-1")
+        call.assert_called_once_with("GET", "/zones",
+                                     query={"name": "ejemplo.com"})
 
     def test_lista_bulk(self):
         import tempfile
@@ -156,7 +165,8 @@ class EnsureTunnelTest(unittest.TestCase):
         self.assertEqual(again, hosts)
         self.assertEqual(len(self.cf.tunnels), 1)
         self.assertEqual(gate_tunnel.ingress_port(self.cf.ingress["id-0"]), 80)
-        self.assertIn("GATE-CR-0034", self.cf.dns[hosts["api"]]["comment"])
+        self.assertEqual(self.cf.dns[hosts["api"]]["comment"], "GATE-CR-0034 · API")
+        self.assertEqual(set(self.cf.tunnels), {"GATE-CR-0034"})
         self.assertEqual(self.cf.apps["GATE-CR-0034 · SSH"],
                          {"domain": hosts["ssh"], "type": "ssh"})
         self.assertEqual(self.cf.apps["GATE-CR-0034 · VNC"],
@@ -171,7 +181,7 @@ class EnsureTunnelTest(unittest.TestCase):
 
     def test_tunel_viejo_sin_soporte_lo_agrega(self):
         # Tunel creado antes de SSH/VNC: conserva su Entry Point
-        tunnel = self.cf.create_tunnel("aditum-gate-gate-cr-0034")
+        tunnel = self.cf.create_tunnel("GATE-CR-0034")
         self.cf.ingress[tunnel["id"]] = [
             {"hostname": HOSTS["api"], "service": "http://127.0.0.1:8080"},
             {"service": "http_status:404"}]
