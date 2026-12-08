@@ -114,9 +114,12 @@ momento. Los dos procesos propios:
   del repo) crea túnel (nombre = deviceId, marcado con metadata `fleet: aditum-gate`; solo visible en la
   cuenta) + URL **aleatoria** `<12 chars>.<dominio>` (no derivarla del
   deviceId: sería adivinable) + reglas (destino :80 o :8080, `/anpr-event`
-  sin publicar) + URLs de soporte SSH (:22) y VNC (:5900) **siempre detrás
-  de Cloudflare Access** (la app se crea antes que la regla del túnel; nunca
-  publicar SSH/VNC sin ella) e imprime la línea que se pega en el Pi.
+  sin publicar) + URL de soporte SSH (:22) **siempre detrás de Cloudflare
+  Access** (la app se crea antes que la regla del túnel; nunca publicar SSH
+  sin ella) e imprime la línea que se pega en el Pi. El escritorio remoto es
+  **Raspberry Pi Connect**, no el túnel: no volver a publicar VNC (el
+  navegador de Cloudflare solo habla VNC con contraseña clásica y wayvnc no
+  la ofrece).
   En el Pi solo vive el servicio `cloudflared` con el token de su túnel;
   bootstrap puede recibir la API key para crear el túnel desde el Pi, pero
   la usa solo en memoria (`enroll_tunnel`) y nunca la guarda.

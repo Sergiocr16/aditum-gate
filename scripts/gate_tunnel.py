@@ -9,27 +9,30 @@ NUNCA en el Pi ni en el repo.
 
   python3 scripts/gate_tunnel.py create GATE-CR-0034 --port 8080
   python3 scripts/gate_tunnel.py command GATE-CR-0034      # reimprime la linea
-  python3 scripts/gate_tunnel.py support GATE-CR-0034      # SSH / VNC
+  python3 scripts/gate_tunnel.py support GATE-CR-0034      # SSH
   python3 scripts/gate_tunnel.py set-port GATE-CR-0034 80  # sin tocar el Pi
   python3 scripts/gate_tunnel.py list                      # equipo -> URL
   python3 scripts/gate_tunnel.py create GATE-CR-0034 --new-hostname  # URL filtrada
   python3 scripts/gate_tunnel.py delete GATE-CR-0034 --yes
   python3 scripts/gate_tunnel.py create-bulk equipos.txt --out comandos.csv
 
-Tres URLs por equipo, todas ALEATORIAS (`<12 caracteres>.<dominio>`):
+Dos URLs por equipo, ambas ALEATORIAS (`<12 caracteres>.<dominio>`):
   api  Entry Point de Aditum -> 127.0.0.1:80 (codigo nuevo: nginx con API,
        /admin y pantalla) o :8080 (instalaciones viejas, como remoteiot).
        /anpr-event no se publica.
-  ssh  terminal -> 127.0.0.1:22      } detras de Cloudflare Access: login
-  vnc  escritorio -> 127.0.0.1:5900  } por correo con la politica de soporte
+  ssh  terminal -> 127.0.0.1:22, detras de Cloudflare Access (login por
+       correo con la politica de soporte).
+El escritorio NO va por el tunel: es Raspberry Pi Connect (compartir
+pantalla). Los tuneles viejos con URL de VNC la pierden al correr `create`
+o `set-port` (regla, DNS y app de Access).
 No se derivan del deviceId: no se puede adivinar la de un equipo a partir de
 otro. El deviceId solo aparece donde no es publico (nombre del tunel
-`GATE-CR-0034`, comentarios DNS y apps de Access `GATE-CR-0034 · API|SSH|VNC`). El
+`GATE-CR-0034`, comentarios DNS y apps de Access `GATE-CR-0034 · API|SSH`). El
 certificado comodin de Cloudflare evita ademas que cada subdominio aparezca
 en los logs publicos de Certificate Transparency. La URL es una capa extra;
-las credenciales siguen siendo el token del dispositivo (api) y Access (ssh,
-vnc). SSH y VNC NUNCA se publican sin su app de Access: se crean antes que
-las reglas del tunel.
+las credenciales siguen siendo el token del dispositivo (api) y Access
+(ssh). SSH NUNCA se publica sin su app de Access: se crea antes que las
+reglas del tunel.
 
 Lo unico secreto es la API key: env var o ~/.config/aditum-gate/cloudflare.env
 (KEY=valor por linea, chmod 600). Si falta, el script la pide una vez y la
@@ -39,7 +42,7 @@ guarda ahi. Todo lo demas tiene default y no es secreto:
                          Zone > DNS: Edit y Zone > Zone: Read sobre el dominio
   GATE_TUNNEL_DOMAIN     dominio de las URLs (default adtgt.com)
   GATE_ACCESS_POLICY     politica reutilizable de Access que define quien
-                         entra por SSH/VNC (default "aditum-gate-soporte";
+                         entra por SSH (default "aditum-gate-soporte";
                          se crea una vez en el panel: Allow + correos)
   CLOUDFLARE_ACCOUNT_ID  opcionales: si faltan salen de la zona del dominio
   CLOUDFLARE_ZONE_ID
@@ -69,11 +72,11 @@ ALLOWED_PORTS = (80, 8080)
 DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{1,40}$")
 DEFAULT_POLICY = "aditum-gate-soporte"
 DEFAULT_DOMAIN = "adtgt.com"   # dominio de la flota (publico, no es secreto)
-ROLES = ("api", "ssh", "vnc")
+ROLES = ("api", "ssh")
+# Rol que tuvieron los primeros tuneles (escritorio -> :5900); hoy el
+# escritorio es Raspberry Pi Connect. Se reconoce solo para borrarlo.
+LEGACY_ROLES = ("vnc",)
 SSH_SERVICE = "ssh://127.0.0.1:22"
-VNC_SERVICE = "tcp://127.0.0.1:5900"
-# Puerto local en la Mac del tecnico para el VNC por cloudflared
-VNC_LOCAL_PORT = 5901
 ACCESS_SESSION = "8h"
 
 # Un solo nivel de subdominio: el certificado universal gratis de Cloudflare
@@ -116,7 +119,7 @@ def random_hostname(domain):
 def build_ingress(hosts, port):
     """Reglas del tunel. /anpr-event NO se publica: es el unico endpoint sin
     token (lo postea la camara en la LAN) y por el tunel llegaria como
-    127.0.0.1. hosts = {"api": ..., "ssh": ..., "vnc": ...}."""
+    127.0.0.1. hosts = {"api": ..., "ssh": ...}; nada mas se publica."""
     if port not in ALLOWED_PORTS:
         raise ValueError("puerto %r no permitido (%s)" % (port, ALLOWED_PORTS))
     api = hosts["api"]
@@ -124,14 +127,13 @@ def build_ingress(hosts, port):
         {"hostname": api, "path": "^/anpr-event", "service": "http_status:404"},
         {"hostname": api, "service": "http://127.0.0.1:%d" % port},
         {"hostname": hosts["ssh"], "service": SSH_SERVICE},
-        {"hostname": hosts["vnc"], "service": VNC_SERVICE},
         {"service": "http_status:404"},
     ]
 
 
 def hosts_from_ingress(ingress):
-    """Lee {"api", "ssh", "vnc"} de las reglas (fuente de verdad: las URLs
-    son aleatorias, no se pueden recalcular)."""
+    """Lee {"api", "ssh"} de las reglas (fuente de verdad: las URLs son
+    aleatorias, no se pueden recalcular). "vnc" solo en tuneles viejos."""
     hosts = {}
     for rule in ingress or []:
         host, service = rule.get("hostname"), rule.get("service", "")
@@ -156,7 +158,7 @@ def ingress_port(ingress):
 
 
 def resource_label(device_id, role):
-    """Nombre de cada pieza en Cloudflare: `GATE-CR-0034 · API|SSH|VNC`
+    """Nombre de cada pieza en Cloudflare: `GATE-CR-0034 · API|SSH`
     (comentario del DNS y app de Access; solo visible dentro de la cuenta)."""
     return "%s · %s" % (device_id.upper(), role.upper())
 
@@ -166,7 +168,7 @@ access_app_name = resource_label   # lo que ve el tecnico en el App Launcher
 
 
 def install_command(token):
-    """Linea a pegar en el Pi (Pi Connect, o terminal por VNC). Sirve con
+    """Linea a pegar en el Pi (terminal de Pi Connect). Sirve con
     codigo viejo o nuevo: no baja nada del repo. Reinstala el servicio si ya
     existia (cambio de token / re-enrolar)."""
     if not re.match(r"^[A-Za-z0-9_=+/.-]+$", token or ""):
@@ -178,21 +180,16 @@ def install_command(token):
 
 
 def support_text(device_id, hosts):
-    ssh, vnc = hosts.get("ssh"), hosts.get("vnc")
-    if not ssh or not vnc:
-        return "%s no tiene SSH/VNC por el tunel (correr create)" % device_id
+    ssh = hosts.get("ssh")
+    if not ssh:
+        return "%s no tiene SSH por el tunel (correr create)" % device_id
     return "\n".join([
         "Soporte de %s (login de Cloudflare Access con su correo)" % device_id.upper(),
         "",
-        "En el navegador:",
-        "  SSH  https://%s" % ssh,
-        "  VNC  https://%s" % vnc,
-        "",
-        "Con programas propios (requiere `brew install cloudflared`):",
-        "  SSH  ssh -o ProxyCommand='cloudflared access ssh --hostname %%h' pi@%s" % ssh,
-        "  VNC  cloudflared access tcp --hostname %s --url localhost:%d"
-        % (vnc, VNC_LOCAL_PORT),
-        "       y en RealVNC Viewer conectar a localhost:%d" % VNC_LOCAL_PORT,
+        "  SSH en el navegador  https://%s" % ssh,
+        "  SSH desde la Mac     ssh -o ProxyCommand='cloudflared access ssh "
+        "--hostname %%h' pi@%s   (brew install cloudflared)" % ssh,
+        "  Escritorio           Raspberry Pi Connect (connect.raspberrypi.com)",
     ])
 
 
@@ -337,7 +334,7 @@ class Cloudflare:
                 return host
         raise CloudflareError("no se encontro un nombre libre (5 intentos)")
 
-    # -- Access (SSH / VNC) --
+    # -- Access (SSH) --
     def access(self, suffix=""):
         return "/accounts/%s/access%s" % (self.account_id, suffix)
 
@@ -362,13 +359,13 @@ class Cloudflare:
         return None
 
     def upsert_access_app(self, name, hostname, role):
-        """App self-hosted con vista en el navegador (SSH o VNC). Va ANTES de
+        """App self-hosted con vista en el navegador (SSH). Va ANTES de
         publicar la regla del tunel: sin app, el puerto quedaria abierto a
         cualquiera con `cloudflared access`."""
         body = {
             "name": name,
             "domain": hostname,
-            "type": role,              # "ssh" / "vnc": browser rendering
+            "type": role,              # "ssh": terminal en el navegador
             "session_duration": ACCESS_SESSION,
             "app_launcher_visible": True,
             "policies": [{"id": self.policy_id(), "precedence": 1}],
@@ -452,8 +449,8 @@ def ensure_tunnel(cf, device_id, port, new_hostname=False):
         hosts[role] = old.get(role)
         if hosts[role] is None or new_hostname:
             hosts[role] = cf.free_random_hostname()
-    # 1) Access primero: SSH/VNC nunca quedan publicados sin login
-    for role in ("ssh", "vnc"):
+    # 1) Access primero: SSH nunca queda publicado sin login
+    for role in ("ssh",):
         state = cf.upsert_access_app(access_app_name(device_id, role),
                                      hosts[role], role)
         say("  Access %s: %s" % (role.upper(), state))
@@ -464,12 +461,22 @@ def ensure_tunnel(cf, device_id, port, new_hostname=False):
                                 dns_comment(device_id, role))
         say("  DNS %s %s: %s" % (role, hosts[role], state))
     say("  api -> 127.0.0.1:%d" % port)
+    drop_old_hosts(cf, device_id, tunnel["id"], old, hosts)
+    return hosts, cf.tunnel_token(tunnel["id"])
+
+
+def drop_old_hosts(cf, device_id, tunnel_id, old, hosts):
+    """Con las reglas nuevas ya publicadas: borra los DNS que quedaron sin
+    regla (URL cambiada o VNC de tuneles viejos) y las apps de Access de los
+    roles que ya no existen."""
     for role, host in old.items():
-        if host != hosts.get(role) and cf.delete_cname_if_ours(host, tunnel["id"]):
+        if host != hosts.get(role) and cf.delete_cname_if_ours(host, tunnel_id):
             say("  DNS viejo %s borrado" % host)
             if role == "api":
                 say("  ACTUALIZAR EL ENTRY POINT EN ADITUM")
-    return hosts, cf.tunnel_token(tunnel["id"])
+    for role in LEGACY_ROLES:
+        if role in old and cf.delete_access_app(access_app_name(device_id, role)):
+            say("  Access %s borrada (el escritorio es Pi Connect)" % role.upper())
 
 
 def require_tunnel(cf, device_id):
@@ -489,10 +496,9 @@ def cmd_create(cf, args):
         print(json.dumps({"deviceId": args.device_id.upper(),
                           "entryPoint": "https://" + hosts["api"],
                           "ssh": "https://" + hosts["ssh"],
-                          "vnc": "https://" + hosts["vnc"],
                           "token": token}))
         return
-    say("\nPegar en el Pi (Pi Connect, o terminal por VNC):\n")
+    say("\nPegar en el Pi (terminal de Pi Connect):\n")
     print(install_command(token))
 
 
@@ -509,10 +515,12 @@ def cmd_support(cf, args):
 
 def cmd_set_port(cf, args):
     tunnel = require_tunnel(cf, args.device_id)
-    hosts = hosts_from_ingress(cf.get_ingress(tunnel["id"]))
+    old = hosts_from_ingress(cf.get_ingress(tunnel["id"]))
+    hosts = {role: old[role] for role in ROLES if role in old}
     if set(hosts) != set(ROLES):
         sys.exit("El tunel de %s esta incompleto (usar create)" % args.device_id)
     cf.put_ingress(tunnel["id"], build_ingress(hosts, args.port))
+    drop_old_hosts(cf, args.device_id, tunnel["id"], old, hosts)
     print("%s -> 127.0.0.1:%d (cloudflared lo toma solo, sin tocar el Pi)"
           % (hosts["api"], args.port))
 
@@ -543,7 +551,7 @@ def cmd_delete(cf, args):
     for role, host in hosts.items():
         if cf.delete_cname_if_ours(host, tunnel["id"]):
             print("DNS %s borrado" % host)
-    for role in ("ssh", "vnc"):
+    for role in ("ssh",) + LEGACY_ROLES:
         if cf.delete_access_app(access_app_name(args.device_id, role)):
             print("Access %s borrada" % role.upper())
     cf.delete_tunnel(tunnel["id"])
@@ -574,7 +582,7 @@ def cmd_create_bulk(cf, args):
     failures = 0
     with os.fdopen(fd, "w", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["deviceId", "entryPoint", "port", "ssh", "vnc", "command"])
+        writer.writerow(["deviceId", "entryPoint", "port", "ssh", "command"])
         for device_id, port in items:
             say("%s:" % device_id)
             try:
@@ -584,8 +592,7 @@ def cmd_create_bulk(cf, args):
                 say("  ERROR %s" % e)
                 continue
             writer.writerow([device_id, "https://" + hosts["api"], port,
-                             "https://" + hosts["ssh"], "https://" + hosts["vnc"],
-                             install_command(token)])
+                             "https://" + hosts["ssh"], install_command(token)])
     say("\n%d equipos, %d errores -> %s (contiene tokens: no compartir)"
         % (len(items), failures, out_path))
     if failures:
@@ -609,7 +616,7 @@ def main(argv=None):
     p.add_argument("device_id")
     p.set_defaults(func=cmd_command)
 
-    p = sub.add_parser("support", help="como entrar por SSH / VNC")
+    p = sub.add_parser("support", help="como entrar por SSH")
     p.add_argument("device_id")
     p.set_defaults(func=cmd_support)
 

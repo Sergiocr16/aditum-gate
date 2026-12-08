@@ -1323,10 +1323,11 @@ desde Cloudflare (no hay config del túnel en el Pi):
 | | |
 |---|---|
 | URL | `https://<12 caracteres aleatorios>.<dominio>`, ej. `https://k7q2m9x4ta1c.<dominio>`. **Aleatoria a propósito**: no se deriva del deviceId, así que no se puede adivinar ni recorrer la flota. Un solo nivel de subdominio (el certificado comodín gratis cubre `*.dominio` y además evita que cada subdominio aparezca en los logs públicos de Certificate Transparency). Si una URL se filtra: `gate_tunnel.py create <deviceId> --new-hostname` y actualizar el Entry Point. Es una capa extra: la credencial sigue siendo el token del dispositivo. |
-| Identificación | El deviceId solo aparece dentro de la cuenta de Cloudflare: el **túnel** se llama igual que el equipo (`GATE-CR-0034`, marcado como de la flota con metadata `fleet: aditum-gate`) y cada pieza se llama `GATE-CR-0034 · API`, `· SSH` o `· VNC` (comentario del DNS y app de Access). `gate_tunnel.py list` da equipo → URL, estado y puerto. |
+| Identificación | El deviceId solo aparece dentro de la cuenta de Cloudflare: el **túnel** se llama igual que el equipo (`GATE-CR-0034`, marcado como de la flota con metadata `fleet: aditum-gate`) y cada pieza se llama `GATE-CR-0034 · API` o `· SSH` (comentario del DNS y app de Access). `gate_tunnel.py list` da equipo → URL, estado y puerto. |
 | Destino en el Pi | `127.0.0.1:80` (código nuevo: nginx → API, `/admin`, pantalla) o `127.0.0.1:8080` (instalaciones viejas, igual que remoteiot). Se cambia sin tocar el Pi: `gate_tunnel.py set-port`. |
 | No publicado | `/anpr-event` (404 en Cloudflare: solo lo usan las cámaras desde la LAN). |
-| Soporte (SSH / VNC) | Dos URLs aleatorias más por equipo: terminal → `127.0.0.1:22` y escritorio → `127.0.0.1:5900`, **siempre detrás de Cloudflare Access** (login por correo con la política reutilizable `aditum-gate-soporte`; las apps de Access se crean antes de publicar las reglas). Se abren en el navegador, o desde la Mac con `cloudflared access` + `ssh` / RealVNC Viewer (funciona con cualquier autenticación de VNC). `gate_tunnel.py support <deviceId>` da los enlaces y comandos. Reemplaza el VNC por remoteiot en equipos sin Raspberry Pi Connect. `doctor.sh` avisa si SSH o VNC no escuchan en el Pi (no se habilitan solos). |
+| Soporte (SSH) | Una URL aleatoria más por equipo: terminal → `127.0.0.1:22`, **siempre detrás de Cloudflare Access** (login por correo con la política reutilizable `aditum-gate-soporte`; la app de Access se crea antes de publicar la regla). Se abre en el navegador, o desde la Mac con `cloudflared access ssh`. `gate_tunnel.py support <deviceId>` da el enlace y el comando. `doctor.sh` avisa si SSH no escucha en el Pi (no se habilita solo). |
+| Escritorio | **No va por el túnel**: es Raspberry Pi Connect (compartir pantalla), en todos los equipos. Los túneles de antes tenían una URL de VNC (`→ 127.0.0.1:5900`); `gate_tunnel.py create` o `set-port` sobre ese equipo borra su regla, su DNS y su app de Access sin cambiar el Entry Point. `doctor.sh` avisa si Pi Connect no está corriendo. |
 | En el Pi | servicio systemd `cloudflared` con el token de ese túnel. Estado en `/admin` → Salud y en `doctor.sh`. |
 
 **Para aditum-jh no cambia nada salvo el Entry Point**: mismos endpoints,
@@ -1343,7 +1344,7 @@ cualquier operación del API, incluida `/anpr-test`).
    la política ve "That account does not have access".
 2. *Política reutilizable* en *Zero Trust → Access controls → Policies*:
    nombre `aditum-gate-soporte`, acción *Allow*, sesión 8 h, *Include →
-   Emails* = los correos de soporte. Quién entra por SSH/VNC se administra
+   Emails* = los correos de soporte. Quién entra por SSH se administra
    **solo** ahí (agregar o quitar un técnico no toca equipos ni código).
 3. *API token* custom en *My Profile → API Tokens* con los permisos de
    [`scripts/gate_tunnel.env.example`](../scripts/gate_tunnel.env.example),

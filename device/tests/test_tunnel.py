@@ -14,8 +14,8 @@ gate_tunnel = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate_tunnel)
 
 
-HOSTS = {"api": "k7q2m9x4ta1c.ejemplo.com", "ssh": "b3n8x1q0za7d.ejemplo.com",
-         "vnc": "r5t2p9w4me6k.ejemplo.com"}
+HOSTS = {"api": "k7q2m9x4ta1c.ejemplo.com", "ssh": "b3n8x1q0za7d.ejemplo.com"}
+VNC_VIEJO = "r5t2p9w4me6k.ejemplo.com"
 
 
 class GateTunnelTest(unittest.TestCase):
@@ -33,22 +33,24 @@ class GateTunnelTest(unittest.TestCase):
         self.assertEqual(gate_tunnel.tunnel_name("gate-cr-0034"), "GATE-CR-0034")
         self.assertEqual(gate_tunnel.dns_comment("gate-cr-0034", "api"),
                          "GATE-CR-0034 · API")
-        self.assertEqual(gate_tunnel.access_app_name("gate-cr-0034", "vnc"),
-                         "GATE-CR-0034 · VNC")
+        self.assertEqual(gate_tunnel.access_app_name("gate-cr-0034", "ssh"),
+                         "GATE-CR-0034 · SSH")
 
     def test_device_id_invalido(self):
         for bad in ("", "a", "gate cr", "gate.cr", "../x", "-gate"):
             with self.assertRaises(ValueError, msg=bad):
                 gate_tunnel.normalize_device_id(bad)
 
-    def test_ingress_api_ssh_vnc(self):
+    def test_ingress_api_y_ssh_sin_vnc(self):
         rules = gate_tunnel.build_ingress(HOSTS, 80)
         self.assertEqual(rules[0], {"hostname": HOSTS["api"],
                                     "path": "^/anpr-event",
                                     "service": "http_status:404"})
         self.assertEqual(rules[1]["service"], "http://127.0.0.1:80")
         self.assertIn({"hostname": HOSTS["ssh"], "service": "ssh://127.0.0.1:22"}, rules)
-        self.assertIn({"hostname": HOSTS["vnc"], "service": "tcp://127.0.0.1:5900"}, rules)
+        # El escritorio es Pi Connect: nada de tcp:// (VNC) por el tunel
+        self.assertFalse([r for r in rules if r["service"].startswith("tcp://")])
+        self.assertEqual(len(rules), 4)
         # La ultima regla es el catch-all obligatorio de cloudflared
         self.assertEqual(rules[-1], {"service": "http_status:404"})
         self.assertEqual(gate_tunnel.ingress_port(rules), 80)
@@ -68,9 +70,9 @@ class GateTunnelTest(unittest.TestCase):
 
     def test_texto_de_soporte(self):
         text = gate_tunnel.support_text("gate-cr-0034", HOSTS)
-        self.assertIn("https://" + HOSTS["vnc"], text)
+        self.assertIn("https://" + HOSTS["ssh"], text)
         self.assertIn("cloudflared access ssh --hostname %h' pi@" + HOSTS["ssh"], text)
-        self.assertIn("--url localhost:5901", text)
+        self.assertIn("Raspberry Pi Connect", text)
 
     def test_linea_de_instalacion(self):
         cmd = gate_tunnel.install_command("eyJhIjoiYiJ9")
@@ -135,13 +137,13 @@ class _FakeCloudflare(gate_tunnel.Cloudflare):
         return "tok-" + tunnel_id
 
     def upsert_access_app(self, name, hostname, role):
-        # Access tiene que existir ANTES de que el tunel publique SSH/VNC:
+        # Access tiene que existir ANTES de que el tunel publique SSH:
         # ningun hostname publicado puede quedar sin su app
         published = [h for rules in self.ingress.values()
                      for h in gate_tunnel.hosts_from_ingress(rules).values()]
         protected = {app["domain"] for app in self.apps.values()}
         assert hostname in protected or hostname not in published, \
-            "SSH/VNC publicado sin Access"
+            "SSH publicado sin Access"
         self.apps[name] = {"domain": hostname, "type": role}
         return "creada"
 
@@ -159,8 +161,8 @@ class EnsureTunnelTest(unittest.TestCase):
     def test_crear_dos_veces_conserva_las_urls(self):
         hosts, token = gate_tunnel.ensure_tunnel(self.cf, "GATE-CR-0034", 8080)
         self.assertEqual(token, "tok-id-0")
-        self.assertEqual(set(hosts), {"api", "ssh", "vnc"})
-        self.assertEqual(len(set(hosts.values())), 3)
+        self.assertEqual(set(hosts), {"api", "ssh"})
+        self.assertEqual(len(set(hosts.values())), 2)
         again, _ = gate_tunnel.ensure_tunnel(self.cf, "GATE-CR-0034", 80)
         self.assertEqual(again, hosts)
         self.assertEqual(len(self.cf.tunnels), 1)
@@ -169,8 +171,7 @@ class EnsureTunnelTest(unittest.TestCase):
         self.assertEqual(set(self.cf.tunnels), {"GATE-CR-0034"})
         self.assertEqual(self.cf.apps["GATE-CR-0034 · SSH"],
                          {"domain": hosts["ssh"], "type": "ssh"})
-        self.assertEqual(self.cf.apps["GATE-CR-0034 · VNC"],
-                         {"domain": hosts["vnc"], "type": "vnc"})
+        self.assertEqual(set(self.cf.apps), {"GATE-CR-0034 · SSH"})
 
     def test_new_hostname_cambia_las_urls_y_borra_las_viejas(self):
         old, _ = gate_tunnel.ensure_tunnel(self.cf, "GATE-CR-0034", 80)
@@ -189,6 +190,41 @@ class EnsureTunnelTest(unittest.TestCase):
         self.assertEqual(hosts["api"], HOSTS["api"])
         self.assertIn("ssh", hosts)
 
+    def _tunel_con_vnc(self):
+        # Tunel de antes de Pi Connect: regla, DNS y app de Access de VNC
+        tunnel = self.cf.create_tunnel("GATE-CR-0034")
+        self.cf.ingress[tunnel["id"]] = [
+            {"hostname": HOSTS["api"], "service": "http://127.0.0.1:8080"},
+            {"hostname": HOSTS["ssh"], "service": "ssh://127.0.0.1:22"},
+            {"hostname": VNC_VIEJO, "service": "tcp://127.0.0.1:5900"},
+            {"service": "http_status:404"}]
+        for role, host in dict(HOSTS, vnc=VNC_VIEJO).items():
+            self.cf.upsert_cname(host, tunnel["id"], "x")
+        self.cf.apps["GATE-CR-0034 · SSH"] = {"domain": HOSTS["ssh"], "type": "ssh"}
+        self.cf.apps["GATE-CR-0034 · VNC"] = {"domain": VNC_VIEJO, "type": "vnc"}
+        return tunnel
+
+    def test_create_quita_el_vnc_de_tuneles_viejos(self):
+        tunnel = self._tunel_con_vnc()
+        hosts, _ = gate_tunnel.ensure_tunnel(self.cf, "GATE-CR-0034", 8080)
+        self.assertEqual(hosts, HOSTS)  # el Entry Point no cambia
+        self.assertNotIn("vnc", gate_tunnel.hosts_from_ingress(
+            self.cf.ingress[tunnel["id"]]))
+        self.assertNotIn(VNC_VIEJO, self.cf.dns)
+        self.assertEqual(set(self.cf.apps), {"GATE-CR-0034 · SSH"})
+
+    def test_set_port_quita_el_vnc_de_tuneles_viejos(self):
+        tunnel = self._tunel_con_vnc()
+        with mock.patch.object(self.cf, "upsert_access_app"), \
+                mock.patch("builtins.print"):
+            gate_tunnel.cmd_set_port(self.cf, SimpleNamespace(
+                device_id="GATE-CR-0034", port=80))
+        rules = self.cf.ingress[tunnel["id"]]
+        self.assertEqual(gate_tunnel.hosts_from_ingress(rules), HOSTS)
+        self.assertEqual(gate_tunnel.ingress_port(rules), 80)
+        self.assertEqual(sorted(self.cf.dns), sorted(HOSTS.values()))
+        self.assertNotIn("GATE-CR-0034 · VNC", self.cf.apps)
+
 
 class CreateJsonTest(unittest.TestCase):
     def test_json_para_bootstrap(self):
@@ -205,7 +241,7 @@ class CreateJsonTest(unittest.TestCase):
         self.assertEqual(data["deviceId"], "GATE-CR-0034")
         self.assertEqual(data["token"], "tok-id-0")
         self.assertRegex(data["entryPoint"], r"^https://[a-z][a-z0-9]{11}\.ejemplo\.com$")
-        self.assertEqual(set(data), {"deviceId", "entryPoint", "ssh", "vnc", "token"})
+        self.assertEqual(set(data), {"deviceId", "entryPoint", "ssh", "token"})
 
 
 class TunnelHealthTest(unittest.TestCase):

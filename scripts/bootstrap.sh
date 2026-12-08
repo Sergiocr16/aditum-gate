@@ -555,7 +555,7 @@ verify_and_summarize() {
   echo "   Dispositivo : $device_id"
   [ -n "$ENTRY_POINT" ] && echo "   Entry Point : $ENTRY_POINT"
   echo "   Health :8080: $health"
-  [ "$has_screen" = 1 ] && echo "   Pantalla    : http://localhost:3000 (verificar por VNC)"
+  [ "$has_screen" = 1 ] && echo "   Pantalla    : http://localhost:3000 (verificar por Raspberry Pi Connect)"
   [ -d "$BACKUP_DIR" ] && echo "   Respaldo    : $BACKUP_DIR"
   echo
   echo " Pendientes:"
