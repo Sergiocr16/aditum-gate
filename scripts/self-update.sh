@@ -234,6 +234,22 @@ if [ -f "$TUNER_DIR/deploy/self-update.sh" ]; then
 fi
 
 # ------------------------------------------------------------------
+# 4c. Raspberry Pi Connect: instalado, activo y al dia (una vez al dia)
+# ------------------------------------------------------------------
+# Es el escritorio remoto de la flota. Una vez al dia y no en cada pasada:
+# apt-get update baja todas las listas. Best-effort (el script sale 0
+# siempre); el stamp se toca igual para no reintentar cada 15 min.
+RPI_CONNECT_STAMP=/var/lib/aditum-gate/rpi-connect.checked
+if [ -f scripts/rpi-connect.sh ] && \
+   [ -z "$(find "$RPI_CONNECT_STAMP" -mmin -1440 2>/dev/null)" ]; then
+  { mkdir -p "$(dirname "$RPI_CONNECT_STAMP")" && touch "$RPI_CONNECT_STAMP"; } || true
+  DEBIAN_FRONTEND=noninteractive timeout 600 apt-get update -qq -o DPkg::Lock::Timeout=120 >/dev/null 2>&1 \
+    || log "AVISO: apt-get update fallo (Pi Connect se revisa igual con las listas que hay)"
+  { timeout 900 bash scripts/rpi-connect.sh | while read -r line; do log "$line"; done; } \
+    || log "AVISO: revision de Pi Connect cortada (no fatal)"
+fi
+
+# ------------------------------------------------------------------
 # 5. Reinicio (solo con update) + health de procesos (en CADA pasada)
 # ------------------------------------------------------------------
 # health = ambos servicios responden: API Flask :8080 y server web :3000

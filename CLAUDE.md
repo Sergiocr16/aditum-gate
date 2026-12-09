@@ -114,9 +114,12 @@ momento. Los dos procesos propios:
   del repo) crea túnel (nombre = deviceId, marcado con metadata `fleet: aditum-gate`; solo visible en la
   cuenta) + URL **aleatoria** `<12 chars>.<dominio>` (no derivarla del
   deviceId: sería adivinable) + reglas (destino :80 o :8080, `/anpr-event`
-  sin publicar) + URLs de soporte SSH (:22) y VNC (:5900) **siempre detrás
-  de Cloudflare Access** (la app se crea antes que la regla del túnel; nunca
-  publicar SSH/VNC sin ella) e imprime la línea que se pega en el Pi.
+  sin publicar) + URL de soporte SSH (:22) **siempre detrás de Cloudflare
+  Access** (la app se crea antes que la regla del túnel; nunca publicar SSH
+  sin ella) e imprime la línea que se pega en el Pi. El escritorio remoto es
+  **Raspberry Pi Connect**, no el túnel: no volver a publicar VNC (el
+  navegador de Cloudflare solo habla VNC con contraseña clásica y wayvnc no
+  la ofrece).
   En el Pi solo vive el servicio `cloudflared` con el token de su túnel;
   bootstrap puede recibir la API key para crear el túnel desde el Pi, pero
   la usa solo en memoria (`enroll_tunnel`) y nunca la guarda.
@@ -186,14 +189,18 @@ actualizar también `config-default.json`, los `examples/` y, si aplica,
   el Pi en memoria y la descarta: nunca a disco ni al log; también acepta el
   token de un túnel ya creado), todo al principio; la
   config rápida sale de `config-default.json` y el resto llega desde Aditum
-  o `/admin` (no volver a agregar preguntas: atrasan cada instalación). El
+  o `/admin` (no volver a agregar preguntas: atrasan cada instalación).
+  Al final instala y activa Raspberry Pi Connect (`scripts/rpi-connect.sh`;
+  iniciar sesión queda como pendiente manual). El
   wizard completo (`configure.py --full`, `ADITUM_FULL_WIZARD=1`) usa las
   plantillas de `examples/`.
 - **Pull-based**: cada Pi corre `scripts/self-update.sh` via systemd timer
   cada 15 min, trackeando el branch **`production`** (pin por Pi con
   `ADITUM_BRANCH` en `/etc/default/aditum-gate`; flock compartido con
   bootstrap, stamps sha256 para reinstalar deps solo si cambian, health
-  check final; nunca `git clean -x` — borraría identidad y venv). No hay
+  check final; nunca `git clean -x` — borraría identidad y venv). Una vez
+  al día también corre `scripts/rpi-connect.sh` (instala/activa/actualiza
+  Pi Connect; best-effort, nunca aborta la pasada). No hay
   push por SSH — las Pis están detrás de NAT; no reintroducir workflows de
   deploy por SSH (el branch `auto` lo intentó y no funciona).
 - **Repo privado**: el token de lectura de GitHub vive en

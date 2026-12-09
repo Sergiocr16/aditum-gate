@@ -279,16 +279,21 @@ if [ -f /etc/systemd/system/cloudflared.service ]; then
 else
   warn "sin tunel Cloudflare (gate_tunnel.py create <deviceId> en la Mac del operador)"
 fi
-# Soporte por el tunel (gate_tunnel.py support): solo llega a lo que escucha
-# en el Pi. No se habilitan solos: SSH con la clave por defecto en la LAN del
-# condominio seria un riesgo; activarlos es decision del tecnico.
+# SSH por el tunel (gate_tunnel.py support): solo llega si sshd escucha. No
+# se habilita solo: SSH con la clave por defecto en la LAN del condominio
+# seria un riesgo; activarlo es decision del tecnico.
 listening="$(ss -ltnH 2>/dev/null | awk '{print $4}')"
 echo "$listening" | grep -Eq '(^|:)22$' \
   && ok "SSH escucha en :22 (soporte por el tunel)" \
   || warn "SSH no escucha en :22: sin terminal por el tunel (sudo raspi-config > Interface > SSH)"
-echo "$listening" | grep -Eq '(^|:)5900$' \
-  && ok "VNC escucha en :5900 (soporte por el tunel)" \
-  || warn "VNC no escucha en :5900: sin escritorio por el tunel (sudo raspi-config > Interface > VNC)"
+# El escritorio remoto es Raspberry Pi Connect (no va por el tunel). Corre
+# como servicio del usuario de la sesion: basta ver su daemon.
+if pgrep -x rpi-connectd >/dev/null 2>&1; then
+  ok "Raspberry Pi Connect corriendo (escritorio remoto)"
+else
+  # self-update lo instala/activa una vez al dia; esto lo hace ya
+  warn "Raspberry Pi Connect no esta corriendo (escritorio remoto): sudo bash scripts/rpi-connect.sh y luego, como el usuario, rpi-connect signin"
+fi
 
 # ------------------------------------------------------------------
 echo

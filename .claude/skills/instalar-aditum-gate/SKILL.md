@@ -105,8 +105,11 @@ curl -s localhost:8080/ | grep ok  # API viva
   API key de Cloudflare cuando la pida (crea el tunel desde el Pi y no la
   guarda; el Entry Point sale en el resumen final), o en la Mac del
   operador `python3 scripts/gate_tunnel.py create <deviceId>` y pegar la
-  linea en el Pi. El Entry Point en Aditum es esa URL aleatoria. Soporte remoto (SSH/VNC por
-  el tunel, con login de Access): `gate_tunnel.py support <deviceId>`
+  linea en el Pi. El Entry Point en Aditum es esa URL aleatoria. Soporte remoto: SSH por
+  el tunel con login de Access (`gate_tunnel.py support <deviceId>`) y
+  escritorio por Raspberry Pi Connect (`sudo bash scripts/rpi-connect.sh` lo
+  instala/activa; el doctor avisa si no corre; iniciar sesion como pi con
+  `rpi-connect signin`)
   (ver docs/API.md, "Tunel Cloudflare").
 
 ### 7. Reporte final
