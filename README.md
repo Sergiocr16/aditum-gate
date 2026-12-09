@@ -217,11 +217,12 @@ El instalador (`scripts/bootstrap.sh`) hace todo y es **idempotente**
    la instalación vieja como defaults).
 5. **Habilita el auto-update**: systemd timer cada 15 min.
 
-Requisitos previos en una Pi virgen: Raspberry Pi OS, red, y Raspberry Pi
-Connect con sesión iniciada (escritorio remoto: `sudo apt install
-rpi-connect` y `rpi-connect signin`; `xscreensaver` deshabilitado si hay
-pantalla). El acceso al API y el SSH de soporte van por el túnel Cloudflare
-que crea bootstrap.
+Requisitos previos en una Pi virgen: Raspberry Pi OS (Bookworm o más nuevo
+para Pi Connect), red y `xscreensaver` deshabilitado si hay pantalla.
+Bootstrap instala y activa Raspberry Pi Connect (escritorio remoto) y el
+auto-update lo mantiene al día; solo falta iniciar sesión una vez como `pi`:
+`rpi-connect signin`. El acceso al API y el SSH de soporte van por el túnel
+Cloudflare que crea bootstrap.
 
 ### Acceso al repo privado
 

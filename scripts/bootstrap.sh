@@ -8,7 +8,8 @@
 # historico): respalda todo en ~/aditum-backup-<fecha>/, cosecha los valores
 # hardcodeados viejos como sugerencias para el wizard, limpia lo legacy
 # (pm2 del usuario pi, crons de reinicio, sudoers, nginx viejo) e instala el
-# sistema nuevo (Node 20 system-wide, venv Python, PM2 root, auto-update).
+# sistema nuevo (Node 20 system-wide, venv Python, PM2 root, auto-update,
+# Raspberry Pi Connect para el escritorio remoto).
 #
 # Idempotente: re-correrlo es seguro y sirve de reparador.
 #
@@ -540,6 +541,15 @@ install_update_timer() {
 EOF
 }
 
+# Escritorio remoto = Raspberry Pi Connect (no va por el tunel). Lo instala
+# si falta y lo activa; self-update lo mantiene actualizado. Iniciar sesion
+# (rpi-connect signin) es lo unico manual: queda en los pendientes.
+RPI_CONNECT_STATE=""
+setup_rpi_connect() {
+  log "Raspberry Pi Connect (escritorio remoto)"
+  RPI_CONNECT_STATE="$(bash "$REPO_DIR/scripts/rpi-connect.sh" "$PI_USER" | tee /dev/stderr | tail -n 1)"
+}
+
 # ----------------------------------------------------------------------------
 verify_and_summarize() {
   cd "$REPO_DIR"
@@ -567,6 +577,10 @@ verify_and_summarize() {
   else
     echo "   - Tunel Cloudflare: re-correr bootstrap con la API key, o gate_tunnel.py create <deviceId> en la Mac"
   fi
+  case "$RPI_CONNECT_STATE" in
+    *FALTA*) echo "   - Raspberry Pi Connect: como $PI_USER, correr 'rpi-connect signin' y abrir el enlace" ;;
+    *"no esta disponible"*) echo "   - Sin Raspberry Pi Connect: el sistema es anterior a Bookworm" ;;
+  esac
   echo "   - Editor local de config: http://localhost:8080/admin"
   echo "============================================================"
   pm2 status || true
@@ -593,6 +607,7 @@ main() {
   configure_nginx
   start_pm2
   install_update_timer
+  setup_rpi_connect
   verify_and_summarize
 }
 

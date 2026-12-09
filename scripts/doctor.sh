@@ -290,10 +290,9 @@ echo "$listening" | grep -Eq '(^|:)22$' \
 # como servicio del usuario de la sesion: basta ver su daemon.
 if pgrep -x rpi-connectd >/dev/null 2>&1; then
   ok "Raspberry Pi Connect corriendo (escritorio remoto)"
-elif command -v rpi-connect >/dev/null 2>&1; then
-  warn "Raspberry Pi Connect instalado pero sin correr: como el usuario del escritorio, rpi-connect on && rpi-connect signin"
 else
-  warn "sin Raspberry Pi Connect (escritorio remoto): sudo apt install rpi-connect, luego rpi-connect signin"
+  # self-update lo instala/activa una vez al dia; esto lo hace ya
+  warn "Raspberry Pi Connect no esta corriendo (escritorio remoto): sudo bash scripts/rpi-connect.sh y luego, como el usuario, rpi-connect signin"
 fi
 
 # ------------------------------------------------------------------
