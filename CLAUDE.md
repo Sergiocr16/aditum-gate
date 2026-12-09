@@ -239,3 +239,46 @@ actualizar también `config-default.json`, los `examples/` y, si aplica,
   DS-K1T323" en `10 - Projects/aditum-jh/Notes/`.
 - Los branches viejos (`hikvision-qr`, `pistolaqr`, etc.) son solo referencia
   histórica; no portar código desde ellos sin pasarlo por esta arquitectura.
+
+
+## Excepción operativa: Raspberry Pi 3 Model A+ (`raspberry-pi-3`)
+
+Esta rama es una excepción de compatibilidad para hardware legado, no una variante funcional del producto. No mezclarla en `production` sin comprobar primero que los cambios sean portables a Bookworm.
+
+Equipo de referencia: `Raspberry Pi 3 Model A Plus Rev 1.0`, `armv7l`, 428 MB de RAM, Raspberry Pi OS Buster y kernel `5.10.17-v7+`.
+
+### Protección obligatoria contra actualizaciones
+
+El auto-update de producción debe permanecer detenido y deshabilitado en este equipo:
+
+```bash
+sudo systemctl disable --now aditum-update.timer
+systemctl is-enabled aditum-update.timer   # disabled
+systemctl is-active aditum-update.timer    # inactive
+```
+
+`scripts/bootstrap.sh` vuelve a habilitar el timer. Después de cualquier bootstrap, ejecutar inmediatamente el bloque anterior antes de dejar el equipo sin supervisión.
+
+### Compatibilidad instalada
+
+- APT Buster usa `http://legacy.raspbian.org/raspbian/`; el `sources.list` original quedó respaldado como `/etc/apt/sources.list.pre-legacy-20261209`.
+- Python `3.11.18` se compiló desde fuente con `./configure --prefix=/usr/local --with-ensurepip=install`, `make -j2` y `sudo make altinstall`. El binario es `/usr/local/bin/python3.11`; `/usr/local/bin/python3` y `pip3` apuntan a 3.11. No reemplazar `/usr/bin/python3` (Python 3.7 del sistema).
+- Node `v20.20.2` armv7l vive en `/usr/local`. `/usr/local/bin/node` es un wrapper que define `LD_LIBRARY_PATH=/usr/local/lib/node20` y ejecuta `/usr/local/bin/node20-real`.
+- La `libstdc++.so.6.0.26` de GCC 9 está aislada en `/usr/local/lib/node20`; no copiarla sobre la librería del sistema.
+- PM2 debe ser `7.1.4`. Si un archivo aparece lleno de bytes `ff` o Node reporta `Invalid or unexpected token`, preservar el paquete dañado y reinstalar: `sudo npm cache verify && sudo npm install -g pm2@7.1.4 --force`.
+- El venv de la aplicación se recrea con Python 3.11 en `.venv/`; PM2 debe ejecutar `.venv/bin/python3`.
+- Raspberry Pi Connect no está disponible en Buster; el acceso de mantenimiento sigue siendo RemoteIoT y el servicio público de aplicación usa Cloudflare Tunnel.
+
+### Verificación después de cambios
+
+```bash
+sudo python3 --version                         # Python 3.11.18
+sudo node -v                                  # v20.20.2
+sudo pm2 status
+systemctl is-active nginx cloudflared          # active / active
+systemctl is-enabled aditum-update.timer       # disabled
+systemctl is-active aditum-update.timer        # inactive
+curl -fsS http://127.0.0.1/ >/dev/null        # HTTP 200 de nginx
+```
+
+Nunca guardar tokens de Cloudflare, GitHub ni credenciales del dispositivo en esta rama o en `CLAUDE.md`.
